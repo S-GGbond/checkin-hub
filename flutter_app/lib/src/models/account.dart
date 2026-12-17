@@ -1,15 +1,20 @@
 import 'dart:convert';
 
-/// 支持的平台。当前实现 WorkBuddy 与 Trae 两个平台。
+/// 支持的平台。CodeBuddy 与 WorkBuddy 共用一套插件登录协议与账号后端，
+/// 但客户端与登录态文件独立。
 enum PlatformKind {
   workbuddy('workbuddy', 'WorkBuddy'),
-  trae('trae', 'Trae'),
-  qoder('qoder', 'Qoder');
+  codebuddy('codebuddy', 'CodeBuddy'),
+  trae('trae', 'Trae');
 
   const PlatformKind(this.id, this.label);
 
   final String id;
   final String label;
+
+  /// WorkBuddy 与 CodeBuddy 同属一个账号后端（uid 通用、签到与额度共享），
+  /// 因此可以互相写进对方的客户端，切换时也要两边一起写。
+  bool get familyAccount => this == PlatformKind.workbuddy || this == PlatformKind.codebuddy;
 
   static PlatformKind fromId(String id) {
     return PlatformKind.values.firstWhere(
@@ -123,9 +128,9 @@ class Account {
     final locallyClaimed = _sameDay(lastCheckinAt) && lastCheckinOk == true;
     switch (provider) {
       case PlatformKind.workbuddy:
+      case PlatformKind.codebuddy:
         return status['today_checked_in'] == true || locallyClaimed;
       case PlatformKind.trae:
-      case PlatformKind.qoder:
         return status['checked_in'] == true || locallyClaimed;
     }
   }

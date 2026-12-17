@@ -15,37 +15,52 @@ import '../http_json.dart';
 ///
 /// 线协议对齐 Python 版 `workbuddy_tool.py`，包括 `X-No-Authorization`
 /// 这类首次登录所需的特殊请求头。
+///
+/// CodeBuddy 用的是同一套插件协议，只是账号域与产品名不同，
+/// 由 [CodeBuddyService] 通过 [provider] 复用本类。
 class WorkBuddyService {
-  WorkBuddyService(this._db);
+  WorkBuddyService(this._db, {this.provider = PlatformKind.workbuddy});
 
   final AppDatabase _db;
 
+  /// 走哪套账号体系：WorkBuddy 或 CodeBuddy。
+  final PlatformKind provider;
+
   static const String defaultEndpoint = 'https://www.workbuddy.cn';
+  static const String codebuddyEndpoint = 'https://www.codebuddy.cn';
   static const String clientVersion = '5.6.2';
-  static const String userAgent = 'WorkBuddy/$clientVersion';
   static const String authPrefix = '/v2/plugin';
   static const int pendingTokenCode = 11217;
   static const int pendingAccountCode = 12151;
+
+  /// 不同账号体系的默认接口域名。
+  String get endpointDefault =>
+      provider == PlatformKind.codebuddy ? codebuddyEndpoint : defaultEndpoint;
+
+  /// 请求头里的产品名，客户端自报的就是 `WorkBuddy` / `CodeBuddy`。
+  String get _productName => provider.label;
+
+  String get userAgent => '$_productName/$clientVersion';
 
   // ---------------------------------------------------------------------------
   // 请求头
   // ---------------------------------------------------------------------------
 
-  static String _origin(String endpoint) {
-    var value = (endpoint.isEmpty ? defaultEndpoint : endpoint).replaceAll(RegExp(r'/+$'), '');
+  String _origin(String endpoint) {
+    var value = (endpoint.isEmpty ? endpointDefault : endpoint).replaceAll(RegExp(r'/+$'), '');
     if (!value.contains('://')) value = 'https://$value';
     final uri = Uri.parse(value);
     return '${uri.scheme}://${uri.authority}';
   }
 
-  static Map<String, String> _headers(String endpoint, Map<String, dynamic> account) {
+  Map<String, String> _headers(String endpoint, Map<String, dynamic> account) {
     final headers = <String, String>{
       'Accept': 'application/json',
       'User-Agent': userAgent,
-      'X-IDE-Type': 'WorkBuddy',
-      'X-IDE-Name': 'WorkBuddy',
+      'X-IDE-Type': _productName,
+      'X-IDE-Name': _productName,
       'X-IDE-Version': clientVersion,
-      'X-Product': 'WorkBuddy',
+      'X-Product': _productName,
       'X-Domain': account['domain']?.toString() ?? Uri.parse(_origin(endpoint)).host,
     };
     final uid = account['uid'];
@@ -103,16 +118,18 @@ class WorkBuddyService {
   // ---------------------------------------------------------------------------
 
   Future<LoginSession> startLogin({
-    String endpoint = defaultEndpoint,
-    String platform = 'workbuddy',
+    String? endpoint,
+    String? platform,
     String label = '',
     Duration timeout = const Duration(minutes: 10),
     void Function()? onUpdate,
   }) async {
+    final target = endpoint ?? endpointDefault;
+    final platformId = platform ?? provider.id;
     final result = await _request(
-      endpoint,
+      target,
       'POST',
-      '$authPrefix/auth/state?platform=${Uri.encodeQueryComponent(platform)}',
+      '$authPrefix/auth/state?platform=${Uri.encodeQueryComponent(platformId)}',
       body: const {},
     );
     final data = result.body['data'];
@@ -123,13 +140,13 @@ class WorkBuddyService {
     }
 
     final session = LoginSession(
-      id: 'workbuddy-${DateTime.now().microsecondsSinceEpoch}',
-      provider: PlatformKind.workbuddy,
+      id: '${provider.id}-${DateTime.now().microsecondsSinceEpoch}',
+      provider: provider,
       authUrl: data['authUrl'].toString(),
       label: label,
       expiresAt: DateTime.now().add(timeout),
     );
-    unawaited(_awaitLogin(session, endpoint, data['state'].toString(), timeout, onUpdate));
+    unawaited(_awaitLogin(session, target, data['state'].toString(), timeout, onUpdate));
     return session;
   }
 
@@ -199,14 +216,14 @@ class WorkBuddyService {
           accountId;
       final credential = jsonEncode({'auth': auth, 'account': account, 'snapshot': snapshot});
       final id = await _db.upsertAccount(
-        provider: PlatformKind.workbuddy,
+        provider: provider,
         externalId: accountId,
         displayName: displayName,
         endpoint: endpoint,
         credential: credential,
         label: session.label,
       );
-      await _db.addLog(id, PlatformKind.workbuddy, action: 'login', ok: true, message: '登录成功', payload: {'display_name': displayName});
+      await _db.addLog(id, provider, action: 'login', ok: true, message: '登录成功', payload: {'display_name': displayName});
       session
         ..status = LoginStatus.success
         ..message = '登录成功'
@@ -402,7 +419,7 @@ class WorkBuddyService {
         );
         entries.add(
           UsageEntry(
-            provider: PlatformKind.workbuddy,
+            provider: provider,
             accountId: _intOf(row['id']) ?? 0,
             accountName: name,
             time: time ?? now,
@@ -636,7 +653,7 @@ class WorkBuddyService {
     await _db.updateCheckin(row['id'] as int, ok: result['ok'] == true, message: result['message'].toString());
     await _db.addLog(
       row['id'] as int,
-      PlatformKind.workbuddy,
+      provider,
       action: result['action'].toString(),
       ok: result['ok'] == true,
       message: result['message'].toString(),

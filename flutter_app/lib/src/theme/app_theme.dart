@@ -45,7 +45,7 @@ class AppPalette {
     required this.danger,
     required this.traeColor,
     required this.workbuddyColor,
-    required this.qoderColor,
+    required this.codebuddyColor,
   });
 
   final Color background;
@@ -61,13 +61,13 @@ class AppPalette {
   final Color danger;
   final Color traeColor;
   final Color workbuddyColor;
-  final Color qoderColor;
+  final Color codebuddyColor;
 
   /// 平台主色：卡片标签、分组圆点、用量图例共用。
   Color colorOf(PlatformKind provider) => switch (provider) {
         PlatformKind.workbuddy => workbuddyColor,
+        PlatformKind.codebuddy => codebuddyColor,
         PlatformKind.trae => traeColor,
-        PlatformKind.qoder => qoderColor,
       };
 
   LinearGradient get accentGradient => LinearGradient(
@@ -90,7 +90,7 @@ class AppPalette {
     danger: Color(0xFFF87171),
     traeColor: Color(0xFF7C6CFF),
     workbuddyColor: Color(0xFF2FA8FF),
-    qoderColor: Color(0xFFFF8A5C),
+    codebuddyColor: Color(0xFF4FD1A5),
   );
 
   static const light = AppPalette(
@@ -107,7 +107,7 @@ class AppPalette {
     danger: Color(0xFFD64545),
     traeColor: Color(0xFF5B4BE0),
     workbuddyColor: Color(0xFF1F86D6),
-    qoderColor: Color(0xFFD95B22),
+    codebuddyColor: Color(0xFF11996B),
   );
 }
 

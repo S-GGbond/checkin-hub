@@ -14,10 +14,7 @@ enum SessionSource {
   workbuddyCli('workbuddyCli', 'CodeBuddy CLI'),
 
   /// Trae 桌面端：状态库 + 快照/沙箱目录 + 渲染进程日志聚合。
-  trae('trae', 'Trae'),
-
-  /// Qoder 桌面端 main.sqlite + CLI 的 projects/*.jsonl。
-  qoder('qoder', 'Qoder');
+  trae('trae', 'Trae');
 
   const SessionSource(this.id, this.label);
 

@@ -88,7 +88,7 @@ void main() {
       codebuddyVscdbs: const [],
       cliRoot: '/nonexistent',
       traeRoots: const [],
-      scanQoder: false,
+      scanWorkbuddyApp: true,
       appRoot: source,
     );
     final session = scan.sessions.single;
@@ -129,7 +129,7 @@ void main() {
       codebuddyVscdbs: const [],
       cliRoot: '/nonexistent',
       traeRoots: const [],
-      scanQoder: false,
+      scanWorkbuddyApp: true,
       appRoot: target,
     );
     final importedSession = rescanned.sessions.firstWhere(

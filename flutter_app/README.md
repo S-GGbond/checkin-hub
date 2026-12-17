@@ -1,6 +1,6 @@
 # 签到中枢 · Flutter 跨端客户端
 
-WorkBuddy / Trae / Qoder 多账号签到与额度查询的独立 Flutter 应用。界面与交互完全按 Flutter 重做，
+WorkBuddy / CodeBuddy / Trae 多账号签到与额度查询的独立 Flutter 应用。界面与交互完全按 Flutter 重做，
 不复用 Web 端的页面结构与样式；平台线协议与 Python 版 `web_checkin/` 保持一致，可读写同一份
 `checkin-hub.sqlite3`。
 
@@ -60,7 +60,7 @@ WorkBuddy 登录态按平台要求以 JSON 存放，请勿拷贝或提交该数�
 
 「设置 → 数据与登录态」同时提供账号的导出与导入：
 
-- **导出账号（JSON）**：把账号库里全部 WorkBuddy / Trae 账号（provider、账号 id、endpoint、登录态、
+- **导出账号（JSON）**：把账号库里全部 WorkBuddy / CodeBuddy / Trae 账号（provider、账号 id、endpoint、登录态、
   定时与签到状态）写成 `~/checkin-accounts-<时间>.json`（权限 0600）。
 - **导入账号（JSON）**：读同一个文件恢复账号；同 provider + 账号 id 视为同一账号、覆盖登录态，
   不会删除现有账号，导完提示新增 / 更新 / 跳过的数量。
@@ -146,28 +146,31 @@ Android 每次唤醒只尝试一次，失败后另排闹钟重试（最多 2 次
 未授予精确闹钟权限时，代码会自动退化为非精确闹钟（仍能执行，只是可能被系统推迟），
 并在「设置 → 系统级后台定时」里显示提示与「去开启精确闹钟」按钮；从系统设置返回后会自动重新同步。
 
-## Qoder
+## CodeBuddy
 
-- 登录：设备码 + PKCE，浏览器确认后轮询 `deviceToken/poll` 入库（不依赖本机客户端）
-- 状态：`/sash/api/v2/me/usage`（套餐 + 加赠额度）+ `/api/v2/user/plan`
-- 签到：领取 `CLAIM_BENEFIT` 类 campaign，`claim` 返回 `CLAIMED` 才算成功；`replayed` 记为重复领取
-- 用量：优先走网页端逐笔明细（`qoder.cn/api/v1/me/usages/big_model_credits/histories`，
-  含模型 / 会话 / 是否计费）；取不到时回落到客户端 `credits-heatmap` 的按日 Credits
-- 网页登录态按账号绑定：客户端的「查看详情」只是在浏览器打开 `qoder.cn/account/usage`，
-  网页会话是登录时由 `/users/sign-in` 在浏览器里建立的（客户端自带的 Cookie 库里没有它）。
-  所以本应用在**账号登录成功后立刻**从浏览器抓一次 Cookie，用额度接口返回的 `user_id`
-  核对归属后绑到该账号（`qoder_web_cookie_<id>`），之后查明细直接用绑定值，
-  不需要浏览器一直保持登录；绑定失效（401）自动解绑并回落热力图
-- 浏览器 Cookie 解析：Chrome / Chromium / Edge / Brave 全配置扫描（Gnome Keyring 口令 +
-  AES-128-CBC 解 v10/v11），自带最小 D-Bus 客户端，不依赖 `secret-tool` 或 python-dbus；
-  macOS 用 `security` 取口令；移动端与 Windows 只能在「设置 → Qoder 用量明细」手动贴 Cookie
+CodeBuddy 与 WorkBuddy 对外是两个品牌（`www.codebuddy.cn` / `www.workbuddy.cn`），
+但**账号后端是同一套**：同一个 uid 在两个域都有效，签到与额度共享（实测 CodeBuddy 的
+access_token 调 workbuddy.cn 的 `/v2/plugin/accounts`、`checkin-activity-status` 均返回 200，
+且带出完整的 WorkBuddy 账号字段）。因此两侧账号可以互相登录到对方的客户端。
+插件登录、签到与用量接口也走同一套协议，代码里由 `CodeBuddyService` 复用
+`WorkBuddyService`，只替换域名与产品名。
+
+- 登录：与 WorkBuddy 相同的浏览器授权 + state 轮询（`/v2/plugin/auth/state?platform=codebuddy`）
+- 状态：`POST /v2/billing/meter/checkin-activity-status` + `/billing/meter/get-user-resource-summary`
+- 签到：`POST /v2/billing/meter/daily-checkin`，`today_checked_in` 为真时视为今日已签到
+- 用量：`POST /billing/meter/get-user-request-usage`（逐笔请求，含模型、积分、客户端与输入摘要）
 - access_token 临期自动用 `refresh_token` 续期并回写（refresh_token 会轮换）
-- 桌面端换号（Linux）：解密 / 加密 `auth.v1.dat`（Electron safeStorage，libsecret + AES-128-CBC），
-  写入前自动备份，成功后重启 Qoder 客户端；macOS/Windows 暂不支持
-- 换号前会先结束客户端：TERM 后轮询最多 6 秒（排除僵尸进程、按 /proc/<pid>/exe 精确匹配），
-  仍不退出再 KILL；确认退出后才写盘，避免「报错说还在运行、其实已经关掉」
-- 会话页：读桌面端 `main.sqlite` 的 chat_sessions / chat_session_messages，
-  以及 CLI 的 `~/.qoder-cn/projects/*/*.jsonl`，按当前登录账号归属
+- 桌面端换号：登录态文件 `CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info`
+  是**明文 JSON**（`{account, auth, accounts}`），写回时不需要客户端密钥，
+  直接替换主字段并同步 `accounts` / `allAccounts`；写入前自动备份，成功后重启客户端
+- CLI 与桌面端**共用同一个登录态文件**（`codebuddy` / `cbc` 读取的也是这份），
+  所以切换一次两边一起生效；但 CLI 运行中会握着内存里的旧会话并回写，
+  且 `.logout-origin.json` 标记会让它忽略文件里的新登录态，
+  因此切换时会先结束 CLI 进程（TERM → KILL，含后台会话与 daemon），
+  写完再清掉 `.logout-origin.json` / `.device-report`；重新运行 `codebuddy` 就是新账号
+- 切换按客户端分别进行：在 WorkBuddy 分组里切只写 WorkBuddy 客户端，在 CodeBuddy 分组里切
+  只写 CodeBuddy 客户端（桌面端与 CLI 共用同一份登录态文件，所以 CLI 一起生效）；
+  账号页保留两个分组，但展示的是同一个账号池，同一个 uid 只保留一条记录
 
 ## 进入界面时的刷新
 
@@ -175,7 +178,7 @@ Android 每次唤醒只尝试一次，失败后另排闹钟重试（最多 2 次
   不再每次进应用都先打一轮接口；「刷新状态」按钮与下拉刷新始终强制走网络
 - 「用量」页缓存最近一次结果 5 分钟，重新进入先显示旧数据再后台更新，手动刷新强制重拉
 - 「会话」页扫描结果缓存 2 分钟，迁移 / 打包等写操作后强制重扫
-- 客户端探测（Qoder 的 python 解密、Trae / WorkBuddy 的安装目录搜索）放在后台并行执行，
+- 客户端探测（Trae / WorkBuddy / CodeBuddy 的登录态文件与安装目录搜索）放在后台并行执行，
   不挡首屏
 
 ## 外观与图标
@@ -195,9 +198,8 @@ Android 每次唤醒只尝试一次，失败后另排闹钟重试（最多 2 次
 - **Trae**：`POST /trae/api/v1/pay/query_user_usage_group_by_session`（按会话聚合，
   `usage_type: [7]` 为积分口径；返回首条用户输入当会话标题、模型、积分与 token 数），
   用登录态里的 Cloud-IDE-JWT 调用，临期自动续期
-- **Qoder**：`GET qoder.cn/api/v1/me/usages/big_model_credits/histories`（逐笔：模型、
-  会话 ID、`Not Charged` 等计费类型、credits），Cookie 归属按额度接口返回的 `user_id`
-  与账号匹配；没有浏览器登录态时回落到 `credits-heatmap` 的按日汇总
+- **CodeBuddy**：`POST /billing/meter/get-user-request-usage`（逐笔：模型、积分、客户端、
+  输入摘要），与 WorkBuddy 同一套线协议，只是域名换成 `www.codebuddy.cn`
 
 页面内容：总消耗 / 记录数 / 日均、每日消耗折线图（7/30/90 天）、平台占比条、
 模型消耗 Top 5、按天分组的会话明细（标题、模型、客户端、积分、时间）。数据实时拉取，
@@ -205,7 +207,7 @@ Android 每次唤醒只尝试一次，失败后另排闹钟重试（最多 2 次
 
 ## 客户端账号切换（仅桌面端）
 
-托管账号的登录态可以直接写回本机 Trae CN / WorkBuddy 客户端，省掉重新扫码：
+托管账号的登录态可以直接写回本机 Trae CN / WorkBuddy / CodeBuddy 客户端，省掉重新扫码：
 
 - **账号页每个平台分组里直接切换**：分组标题显示「客户端当前：xxx」，客户端当前登录的那张卡片
   带绿色边框；**点击同组的其他账号卡片**即切换并重启客户端。账号卡片「⋯ → 切换到客户端」
@@ -213,7 +215,8 @@ Android 每次唤醒只尝试一次，失败后另排闹钟重试（最多 2 次
 - 「设置 → 客户端探测」显示登录态路径、主程序与客户端当前账号，可手动重新探测
 - **自动检测本地账号**：客户端当前登录的账号如果还不在账号库里，启动应用或点
   「重新探测」时会自动导入（Trae 读 `storage.json`，WorkBuddy 读 `workbuddy-desktop.info`
-  并用客户端密钥解密令牌），不需要手动添加；客户端只保存「当前登录」的那一个账号，
+  并用客户端密钥解密令牌，CodeBuddy 直接读明文的 `Tencent-Cloud.coding-copilot.info`），
+  不需要手动添加；客户端只保存「当前登录」的那一个账号，
   所以换号后重启应用即可再次自动收进来
 
 - 平台：Windows / Linux / macOS。Android / iOS 无法控制桌面客户端，**入口整块隐藏**
@@ -222,6 +225,8 @@ Android 每次唤醒只尝试一次，失败后另排闹钟重试（最多 2 次
   并把目标 `userId` 补进 `iCubeAuthInfo://usertag`（缺这一项时客户端会当成未登录）
 - WorkBuddy 重写 `workbuddy-desktop.info`，敏感字段用 `$wbEncrypted`（AES-256-GCM）重新加密；
   密钥由客户端自身的 `electron_browser_workbuddy_storage` 绑定在运行时提供
+- CodeBuddy 重写 `Tencent-Cloud.coding-copilot.info`（明文，直接替换主字段并同步账号列表）；
+  它和 WorkBuddy 是两个独立的登录态文件，在哪个分组里点切换就只动那一个客户端
 - 切换结果会记入 `checkin_logs`（`action = switch`）
 
 同类能力也提供了命令行版本，便于在没有图形界面或客户端异常时排查：

@@ -11,8 +11,6 @@ import '../../models/account.dart';
 import '../../models/chat_session.dart';
 import '../../util/app_paths.dart';
 import '../desktop/desktop_client.dart';
-import '../qoder/qoder_desktop.dart';
-import '../qoder/qoder_sessions.dart';
 import 'trae_chat_db.dart';
 import 'vscdb_reader.dart';
 
@@ -283,7 +281,6 @@ class SessionService {
     List<String>? traeRoots,
     String? appRoot,
     bool scanWorkbuddyApp = true,
-    bool scanQoder = true,
   }) async {
     if (!DesktopClient.supported) return SessionScanResult.empty;
 
@@ -323,24 +320,15 @@ class SessionService {
       return uid == null ? session : session.copyWith(accountUid: uid);
     }).toList();
 
-    final qoderScan = DesktopClient.supported && scanQoder
-        ? await QoderSessions.scan(
-            uid: await QoderDesktopAuth.currentUid(),
-          )
-        : const QoderSessionScan(sessions: [], databases: 0, sources: []);
-
     final sessions = [
       ...byId.values,
       ...appSessions,
       ...traeSessions,
-      ...qoderScan.sessions,
     ]
-      // 0 条消息的会话没有内容可看，直接不列（Trae/Qoder 拿不到条数，按 0 当未知）。
+      // 0 条消息的会话没有内容可看，直接不列（Trae 拿不到条数，按 0 当未知）。
       .where(
         (session) =>
-            session.source == SessionSource.trae ||
-            session.source == SessionSource.qoder ||
-            session.messageCount > 0,
+            session.source == SessionSource.trae || session.messageCount > 0,
       )
       .toList()
       ..sort((a, b) {
@@ -1042,8 +1030,6 @@ class SessionService {
         return _readCliMessages(session);
       case SessionSource.trae:
         return _readTraeMessages(session);
-      case SessionSource.qoder:
-        return QoderSessions.messages(session);
       case SessionSource.workbuddyDesktop:
         break;
     }

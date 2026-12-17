@@ -46,8 +46,18 @@ class DesktopClient {
     return files.where((file) => File(file).existsSync()).toList();
   }
 
-  static List<String> workbuddyAuthFiles() {
-    const rel = 'CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info';
+  /// WorkBuddy 的登录态：插件目录里的 `workbuddy-desktop.info`，信封加密。
+  static List<String> workbuddyAuthFiles() => _extensionAuthFiles('workbuddy-desktop.info');
+
+  /// CodeBuddy 的登录态：同一个插件目录，文件名不同，且是明文 JSON。
+  ///
+  /// CodeBuddy 与 WorkBuddy 是两套账号体系（域名、uid 都不同），
+  /// 因此登录态文件各自独立，互不影响。
+  static List<String> codebuddyAuthFiles() =>
+      _extensionAuthFiles('Tencent-Cloud.coding-copilot.info');
+
+  static List<String> _extensionAuthFiles(String name) {
+    final rel = 'CodeBuddyExtension/Data/Public/auth/$name';
     final files = <String>[];
     if (Platform.isWindows) {
       files.add(p.join(_localAppData, rel));
@@ -74,7 +84,11 @@ class DesktopClient {
   static Future<String?> executable(PlatformKind provider, {bool refresh = false}) async {
     if (refresh) _executableCache.remove(provider);
     if (_executableCache.containsKey(provider)) return _executableCache[provider];
-    final found = (provider == PlatformKind.trae ? await _findTrae() : await _findWorkbuddy()) ??
+    final found = switch (provider) {
+          PlatformKind.trae => await _findTrae(),
+          PlatformKind.codebuddy => await _findCodebuddy(),
+          PlatformKind.workbuddy => await _findWorkbuddy(),
+        } ??
         await _runningExecutable(provider);
     _executableCache[provider] = found;
     return found;
@@ -86,7 +100,11 @@ class DesktopClient {
   /// Linux 直接读 `/proc/<pid>/exe`；macOS 用 `ps` 取命令行首段。
   static Future<String?> _runningExecutable(PlatformKind provider) async {
     if (Platform.isWindows) {
-      final name = provider == PlatformKind.trae ? 'Trae*' : 'WorkBuddy';
+      final name = switch (provider) {
+        PlatformKind.trae => 'Trae*',
+        PlatformKind.codebuddy => 'CodeBuddy*',
+        PlatformKind.workbuddy => 'WorkBuddy',
+      };
       final script = "\$p = Get-Process -ErrorAction SilentlyContinue | "
           "Where-Object { \$_.ProcessName -like '$name' } | Select-Object -First 1; "
           "if (\$p) { \$p.Path }";
@@ -177,6 +195,37 @@ class DesktopClient {
             : null);
   }
 
+  /// CodeBuddy 桌面端（CodeBuddy CN）。Linux 上的可执行文件名是 `buddycn`。
+  static Future<String?> _findCodebuddy() async {
+    final candidates = <String>[];
+    if (Platform.isWindows) {
+      for (final name in ['CodeBuddy CN', 'CodeBuddy']) {
+        candidates.add(p.join(_localAppData, 'Programs', name, '$name.exe'));
+        candidates.add(p.join(Platform.environment['PROGRAMFILES'] ?? '', name, '$name.exe'));
+        candidates.add(p.join(Platform.environment['PROGRAMFILES(X86)'] ?? '', name, '$name.exe'));
+      }
+    } else if (Platform.isMacOS) {
+      for (final name in ['CodeBuddy CN', 'CodeBuddy']) {
+        candidates.add('/Applications/$name.app/Contents/MacOS/$name');
+        candidates.add(p.join(_home, 'Applications', '$name.app', 'Contents', 'MacOS', name));
+      }
+      candidates.add('/Applications/CodeBuddy CN.app/Contents/MacOS/Electron');
+    } else {
+      candidates.addAll([
+        '/usr/share/buddycn/buddycn',
+        '/opt/buddycn/buddycn',
+        '/usr/lib/buddycn/buddycn',
+        '/usr/local/buddycn/buddycn',
+        p.join(_home, '.local', 'opt', 'buddycn', 'buddycn'),
+      ]);
+    }
+    return _firstFile(candidates) ??
+        await _which(['buddycn', 'codebuddy']) ??
+        (Platform.isLinux
+            ? await _searchExecutable(['/var/lib/apm', '/opt', '/usr/lib', '/usr/share'], 'buddycn')
+            : null);
+  }
+
   static String? _firstFile(List<String> candidates) {
     for (final candidate in candidates) {
       if (candidate.isEmpty) continue;
@@ -243,23 +292,33 @@ class DesktopClient {
   /// 客户端可执行文件的特征：Windows 是镜像名，其它平台是命令行里的路径片段。
   static List<String> _processMatchers(PlatformKind provider) {
     if (Platform.isWindows) {
-      return provider == PlatformKind.trae ? ['Trae CN.exe', 'Trae.exe'] : ['WorkBuddy.exe'];
+      return switch (provider) {
+        PlatformKind.trae => ['Trae CN.exe', 'Trae.exe'],
+        PlatformKind.codebuddy => ['CodeBuddy CN.exe', 'CodeBuddy.exe'],
+        PlatformKind.workbuddy => ['WorkBuddy.exe'],
+      };
     }
     if (Platform.isMacOS) {
-      return provider == PlatformKind.trae
-          ? ['Trae CN.app/Contents/MacOS', 'Trae.app/Contents/MacOS']
-          : ['WorkBuddy.app/Contents/MacOS'];
+      return switch (provider) {
+        PlatformKind.trae => ['Trae CN.app/Contents/MacOS', 'Trae.app/Contents/MacOS'],
+        PlatformKind.codebuddy => ['CodeBuddy CN.app/Contents/MacOS', 'CodeBuddy.app/Contents/MacOS'],
+        PlatformKind.workbuddy => ['WorkBuddy.app/Contents/MacOS'],
+      };
     }
-    return provider == PlatformKind.trae
-        ? ['/trae-cn', 'trae-cn/trae-cn', '/opt/trae/trae']
-        : ['/workbuddy', 'workbuddy/workbuddy'];
+    // Linux 上 CodeBuddy 的主程序是 `/usr/share/buddycn/buddycn`。
+    return switch (provider) {
+      PlatformKind.trae => ['/trae-cn', 'trae-cn/trae-cn', '/opt/trae/trae'],
+      PlatformKind.codebuddy => ['/buddycn', 'buddycn/buddycn'],
+      PlatformKind.workbuddy => ['/workbuddy', 'workbuddy/workbuddy'],
+    };
   }
 
   /// Windows 结束进程只认镜像名（taskkill /IM）。
-  static List<String> _imageNames(PlatformKind provider) =>
-      provider == PlatformKind.trae
-      ? ['Trae CN.exe', 'Trae.exe']
-      : ['WorkBuddy.exe'];
+  static List<String> _imageNames(PlatformKind provider) => switch (provider) {
+        PlatformKind.trae => ['Trae CN.exe', 'Trae.exe'],
+        PlatformKind.codebuddy => ['CodeBuddy CN.exe', 'CodeBuddy.exe'],
+        PlatformKind.workbuddy => ['WorkBuddy.exe'],
+      };
 
   /// Electron 的 renderer / gpu / utility / crashpad 都是同一个 exe，
   /// 但它们不持有会话库、退出时也不回写，不能算「客户端还开着」。

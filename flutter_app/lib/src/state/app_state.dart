@@ -14,7 +14,6 @@ import '../services/background/background_scheduler.dart';
 import '../services/background/scheduler_factory.dart';
 import '../services/account_export.dart';
 import '../services/checkin_runner.dart';
-import '../services/qoder/qoder_desktop.dart';
 import '../services/desktop/desktop_switch_service.dart';
 import '../services/http_json.dart';
 import '../services/scheduler.dart';
@@ -35,42 +34,33 @@ class AppState extends ChangeNotifier {
   /// 各平台客户端的探测结果（含当前登录的账号 id）。
   final Map<PlatformKind, DesktopClientInfo> desktopClients = {};
 
-  /// Qoder 桌面端当前登录的 userId（Linux safeStorage 读取）。
-  String? qoderActiveUid;
-
   bool get desktopSwitchSupported => DesktopSwitchService.supported;
 
-  /// 走 DesktopSwitchService 的平台；Qoder 的登录态格式不同，单独处理。
+  /// 走 DesktopSwitchService 的平台。
   static const List<PlatformKind> _desktopProviders = [
     PlatformKind.workbuddy,
+    PlatformKind.codebuddy,
     PlatformKind.trae,
   ];
 
   DesktopClientInfo? desktopClient(PlatformKind provider) => desktopClients[provider];
 
   /// 客户端当前登录的账号 id；未安装或未登录时为 null。
-  String? desktopActiveId(PlatformKind provider) =>
-      provider == PlatformKind.qoder
-          ? qoderActiveUid
-          : desktopClients[provider]?.activeExternalId;
+  String? desktopActiveId(PlatformKind provider) => desktopClients[provider]?.activeExternalId;
 
   /// 该平台的客户端登录态在当前系统上是否可探测/切换。
-  bool desktopClientSupported(PlatformKind provider) =>
-      desktopSwitchSupported &&
-      (provider != PlatformKind.qoder || QoderDesktopAuth.supported);
+  bool desktopClientSupported(PlatformKind provider) => desktopSwitchSupported;
 
   /// 该平台是否支持把账号写回本机客户端。
-  bool canSwitchClient(PlatformKind provider) {
-    if (!desktopSwitchSupported) return false;
-    if (provider == PlatformKind.qoder) {
-      return QoderDesktopAuth.supported &&
-          (desktopClients[provider]?.canSwitch ??
-              QoderDesktopAuth.authFile() != null);
-    }
-    return desktopClients[provider]?.canSwitch ?? false;
-  }
+  bool canSwitchClient(PlatformKind provider) =>
+      desktopSwitchSupported && (desktopClients[provider]?.canSwitch ?? false);
 
-  bool isDesktopActive(Account account) => desktopActiveId(account.provider) == account.externalId;
+  /// 该账号是否就是 [client] 客户端此刻登录的账号。
+  ///
+  /// WorkBuddy 与 CodeBuddy 共用一个账号后端（uid 通用），同一个账号会同时出现在
+  /// 两个分组里，但各自只认自己那个客户端，切换也只写自己那一侧。
+  bool isDesktopActive(Account account, PlatformKind client) =>
+      desktopActiveId(client) == account.externalId;
 
   /// 切换进行中的阶段提示（例如「正在关闭 Trae 客户端…」）。
   String? _desktopSwitchPhase;
@@ -167,13 +157,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 桌面端启动时的后台准备：迁移旧账号库 + 探测各客户端登录态。
+  /// 桌面端启动时的后台准备：探测各客户端登录态（含自动收纳当前登录的账号）。
   Future<void> _initDesktop(bool importAccounts) async {
     try {
-      if (importAccounts) {
-        final imported = await runner.qoder.importLegacyAccounts();
-        if (imported > 0) await _reload();
-      }
       await refreshDesktopClients(importAccounts: importAccounts);
     } catch (_) {
       // 探测失败不影响主流程，界面保持「未检测到」即可。
@@ -434,7 +420,6 @@ class AppState extends ChangeNotifier {
     if (!desktopSwitchSupported) return;
     // 三个平台并行探测：串行时启动/切号后要多等一倍以上。
     await Future.wait([
-      _probeQoder(refreshActive: refreshExecutable),
       for (final provider in _desktopProviders)
         () async {
           try {
@@ -457,38 +442,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Qoder 不走 DesktopSwitchService：登录态是 safeStorage 容器，单独读取。
-  Future<void> _probeQoder({bool refreshActive = false}) async {
-    if (!QoderDesktopAuth.supported) {
-      // 非 Linux 平台没有 Qoder 换号能力：给一个空状态，界面据此整块隐藏。
-      desktopClients[PlatformKind.qoder] = const DesktopClientInfo(
-        provider: PlatformKind.qoder,
-        authFiles: [],
-        executable: null,
-        activeExternalId: null,
-      );
-      return;
-    }
-    final authFile = QoderDesktopAuth.authFile();
-    var uid = '';
-    try {
-      uid = await QoderDesktopAuth.currentUid(refresh: refreshActive);
-    } catch (_) {
-      // 钥匙环不可用：仍把文件状态报出去，界面显示「客户端未登录」。
-    }
-    qoderActiveUid = uid.isEmpty ? null : uid;
-    desktopClients[PlatformKind.qoder] = DesktopClientInfo(
-      provider: PlatformKind.qoder,
-      authFiles: authFile == null ? const [] : [authFile],
-      executable: QoderDesktopAuth.executablePath(),
-      activeExternalId: qoderActiveUid,
-    );
-  }
-
   Future<void> _importDesktopAccounts() async {
     if (!initialized) return;
     final rows = await db.listAccountRows();
     final known = <String>{for (final row in rows) '${row['provider']}:${row['external_id']}'};
+    // WorkBuddy 与 CodeBuddy 共用一个账号后端：同一个 uid 只保留一条账号，
+    // 避免两边客户端都登着同一账号时被导入成两行。
+    final familyUids = <String>{
+      for (final row in rows)
+        if (PlatformKind.fromId(row['provider'] as String).familyAccount)
+          row['external_id'] as String,
+    };
     // 读取各客户端登录态可以并行（都是本地文件解析）。
     final drafts = await Future.wait([
       for (final provider in _desktopProviders) _readDraft(provider),
@@ -496,6 +460,13 @@ class AppState extends ChangeNotifier {
     var imported = 0;
     for (final draft in drafts) {
       if (draft == null || known.contains(draft.key)) continue;
+      if (draft.provider.familyAccount) {
+        if (familyUids.contains(draft.externalId)) {
+          known.add(draft.key);
+          continue;
+        }
+        familyUids.add(draft.externalId);
+      }
       final id = await db.upsertAccount(
         provider: draft.provider,
         externalId: draft.externalId,
@@ -524,10 +495,16 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 把某个账号的登录态写回桌面客户端，随后自动重启客户端。
+  /// 把某个账号的登录态写回 [client] 指定的桌面客户端，随后自动重启客户端。
   ///
+  /// WorkBuddy 与 CodeBuddy 共用一个账号池，但两个客户端分别切换：
+  /// 在 WorkBuddy 分组里切只写 WorkBuddy 客户端，在 CodeBuddy 分组里切只写
+  /// CodeBuddy 客户端（CLI 与桌面端共用登录态文件，因此顺带生效）。
   /// 移动端没有桌面客户端可操作，直接拒绝（界面上入口也不会渲染）。
-  Future<DesktopSwitchResult> switchDesktopAccount(int accountId) async {
+  Future<DesktopSwitchResult> switchDesktopAccount(
+    int accountId, {
+    required PlatformKind client,
+  }) async {
     if (!desktopSwitchSupported) {
       return const DesktopSwitchResult(ok: false, message: '手机端无法切换桌面客户端登录态');
     }
@@ -536,43 +513,12 @@ class AppState extends ChangeNotifier {
     final provider = PlatformKind.fromId(row['provider'] as String);
 
     _setBusy(accountId, true);
-    _desktopSwitchingProvider = provider;
-    _desktopSwitchPhase = '正在关闭 ${provider.label} 客户端…';
+    _desktopSwitchingProvider = client;
+    _desktopSwitchPhase = '正在关闭 ${client.label} 客户端…';
     notifyListeners();
     try {
-      if (provider == PlatformKind.qoder) {
-        _desktopSwitchPhase = '正在关闭 Qoder 客户端…';
-        notifyListeners();
-        // stop() 自己会轮询退出（TERM → KILL），关掉后再写盘；
-        // 之前只等 600ms 就报「仍在运行」，客户端其实已经关了。
-        if (!await QoderDesktopAuth.stop()) {
-          throw const QoderDesktopException('Qoder 没有退出，请手动关闭后再切换');
-        }
-        _desktopSwitchPhase = '正在写入 Qoder 登录态…';
-        notifyListeners();
-        await runner.qoder.switchDesktop(row);
-        // 刚写进去的就是这个账号，不必再起 python 读一遍文件。
-        qoderActiveUid = row['external_id']?.toString();
-        desktopClients[PlatformKind.qoder] = DesktopClientInfo(
-          provider: PlatformKind.qoder,
-          authFiles: [QoderDesktopAuth.authFile() ?? ''].where((path) => path.isNotEmpty).toList(),
-          executable: QoderDesktopAuth.executablePath(),
-          activeExternalId: qoderActiveUid,
-        );
-        await QoderDesktopAuth.launch();
-        const result = DesktopSwitchResult(ok: true, message: '已切换，Qoder 正在重启');
-        await db.addLog(
-          accountId,
-          provider,
-          action: 'switch',
-          ok: true,
-          message: result.message,
-        );
-        await reload(notify: false);
-        return result;
-      }
       final result = await desktopSwitch.switchTo(
-        provider: provider,
+        provider: client,
         credential: row['credential'] as String,
         displayName: (row['display_name'] as String?) ?? '',
         onPhase: (phase) {
@@ -591,13 +537,15 @@ class AppState extends ChangeNotifier {
       // 切换成功时客户端当前账号就是我们刚写进去的那个，直接更新状态；
       // 不再重跑探测 + 自动导入，避免切完还要多等一轮文件/目录扫描。
       if (result.ok) {
-        final current = desktopClients[provider];
-        desktopClients[provider] = DesktopClientInfo(
-          provider: provider,
-          authFiles: current?.authFiles ?? const [],
-          executable: current?.executable,
-          activeExternalId: row['external_id'] as String?,
-        );
+        final current = desktopClients[client];
+        if (current != null) {
+          desktopClients[client] = DesktopClientInfo(
+            provider: client,
+            authFiles: current.authFiles,
+            executable: current.executable,
+            activeExternalId: row['external_id'] as String?,
+          );
+        }
       }
       return result;
     } catch (error) {
@@ -623,8 +571,8 @@ class AppState extends ChangeNotifier {
         await runner.trae.startLogin(label: label, onUpdate: _onLoginUpdate),
       PlatformKind.workbuddy =>
         await runner.workbuddy.startLogin(label: label, onUpdate: _onLoginUpdate),
-      PlatformKind.qoder =>
-        await runner.qoder.startLogin(label: label, onUpdate: _onLoginUpdate),
+      PlatformKind.codebuddy =>
+        await runner.codebuddy.startLogin(label: label, onUpdate: _onLoginUpdate),
     };
     activeLogins.add(session);
     notifyListeners();

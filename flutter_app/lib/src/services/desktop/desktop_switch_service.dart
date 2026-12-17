@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../../models/account.dart';
 import '../trae/trae_crypto.dart';
+import 'codebuddy_cli.dart';
 import 'desktop_client.dart';
 import 'wb_envelope.dart';
 
@@ -31,8 +32,12 @@ class DesktopClientInfo {
   final String? executable;
   final String? activeExternalId;
 
-  /// Trae 只需要登录态文件；WorkBuddy 还必须能从主程序取到本机密钥。
-  bool get canSwitch => authFiles.isNotEmpty && (provider == PlatformKind.trae || executable != null);
+  /// Trae / CodeBuddy 只需要登录态文件；WorkBuddy 还必须能从主程序取到本机密钥。
+  bool get canSwitch =>
+      authFiles.isNotEmpty &&
+      (provider == PlatformKind.trae ||
+          provider == PlatformKind.codebuddy ||
+          executable != null);
 
   String? get authFile => authFiles.isEmpty ? null : authFiles.first;
 
@@ -91,8 +96,8 @@ class DesktopSwitchService {
 
   /// 读取客户端**当前登录**的账号，转成账号库能直接使用的凭据。
   ///
-  /// 客户端只保存当前登录的那一个账号（Trae 的 storage.json、WorkBuddy 的
-  /// workbuddy-desktop.info 主字段），所以能自动发现的就是「此刻客户端里登着的账号」。
+  /// 客户端只保存当前登录的那一个账号（Trae 的 storage.json、WorkBuddy 与
+  /// CodeBuddy 的 `<账号域>.info` 主字段），所以能自动发现的就是「此刻客户端里登着的账号」。
   /// 未登录、未安装或 WorkBuddy 取不到本机密钥时返回 null。
   Future<DesktopAccountDraft?> readCurrentAccount(PlatformKind provider) async {
     if (!supported) return null;
@@ -101,9 +106,11 @@ class DesktopSwitchService {
     try {
       final decoded = jsonDecode(await File(files.first).readAsString());
       if (decoded is! Map) return null;
-      return provider == PlatformKind.trae
-          ? _readTraeAccount(decoded)
-          : await _readWorkbuddyAccount(decoded);
+      return switch (provider) {
+        PlatformKind.trae => _readTraeAccount(decoded),
+        PlatformKind.codebuddy => _readCodebuddyAccount(decoded),
+        PlatformKind.workbuddy => await _readWorkbuddyAccount(decoded),
+      };
     } catch (_) {
       return null;
     }
@@ -177,8 +184,40 @@ class DesktopSwitchService {
     );
   }
 
-  List<String> _authFiles(PlatformKind provider) =>
-      provider == PlatformKind.trae ? DesktopClient.traeAuthFiles() : DesktopClient.workbuddyAuthFiles();
+  List<String> _authFiles(PlatformKind provider) => switch (provider) {
+        PlatformKind.trae => DesktopClient.traeAuthFiles(),
+        PlatformKind.codebuddy => DesktopClient.codebuddyAuthFiles(),
+        PlatformKind.workbuddy => DesktopClient.workbuddyAuthFiles(),
+      };
+
+  /// CodeBuddy 的登录态是明文 JSON（`{account, auth, accounts}`），无需本机密钥。
+  static DesktopAccountDraft? _readCodebuddyAccount(Map<dynamic, dynamic> info) {
+    final account = info['account'];
+    if (account is! Map) return null;
+    final uid = account['uid']?.toString();
+    if (uid == null || uid.isEmpty) return null;
+    final liveAuth = info['auth'];
+    if (liveAuth is! Map) return null;
+    final auth = Map<String, dynamic>.from(liveAuth);
+    final token = auth['accessToken'];
+    if (token == null || token.toString().isEmpty) return null;
+    final plainAccount = Map<String, dynamic>.from(account);
+    final domain = auth['domain']?.toString() ?? 'www.codebuddy.cn';
+    return DesktopAccountDraft(
+      provider: PlatformKind.codebuddy,
+      externalId: uid,
+      displayName: plainAccount['nickname']?.toString() ?? uid,
+      endpoint: domain.contains('://') ? domain : 'https://$domain',
+      credential: jsonEncode({
+        'auth': auth,
+        'account': plainAccount,
+        'snapshot': {
+          'accounts': info['accounts'] ?? const [],
+          'allAccounts': info['allAccounts'] ?? const [],
+        },
+      }),
+    );
+  }
 
   /// 读取客户端当前登录的账号 id；未登录或客户端未安装时返回 null。
   Future<String?> currentExternalId(PlatformKind provider) async {
@@ -234,13 +273,28 @@ class DesktopSwitchService {
       // 先校验账号库里的凭据可用、并把 WorkBuddy 需要的密钥取到手，再动客户端。
       final traeAuth = provider == PlatformKind.trae ? _traeAuth(credential) : null;
       final traePayload = traeAuth == null ? null : TraeCrypto.encrypt(normalizeTraeAuth(traeAuth));
-      final workbuddyPayload =
-          provider == PlatformKind.workbuddy ? _workbuddyPayload(credential) : null;
+      final extensionPayload = provider == PlatformKind.trae ? null : _workbuddyPayload(credential);
+      // CodeBuddy 的登录态是明文，不需要客户端密钥。
       final protectorKey = provider == PlatformKind.workbuddy
           ? (_protectorKeyCache ??= await _readProtectorKey(executable!))
           : null;
 
       onPhase?.call('正在关闭 ${provider.label} 客户端…');
+      // CodeBuddy 的 CLI 与桌面端共用登录态文件：CLI 运行中会握着旧会话、
+      // 退出时写回，这里先结束它，避免刚写进去的账号被还原。
+      var cliStopped = false;
+      if (provider == PlatformKind.codebuddy && CodeBuddyCli.installed) {
+        onPhase?.call('正在关闭 CodeBuddy CLI…');
+        final cliLeft = await CodeBuddyCli.stop();
+        if (cliLeft.isNotEmpty) {
+          return DesktopSwitchResult(
+            ok: false,
+            message: 'CodeBuddy CLI 仍在运行（pid ${cliLeft.join('、')}），请先退出后重试',
+          );
+        }
+        cliStopped = true;
+      }
+
       final left = await DesktopClient.stop(provider);
       stopped = true;
       if (left.isNotEmpty) {
@@ -266,25 +320,27 @@ class DesktopSwitchService {
               : jsonEncode(decoded);
           DesktopClient.writeAtomic(file, pretty);
         } else {
-          final next = buildWorkbuddyInfo(decoded.cast<String, dynamic>(), workbuddyPayload!, protectorKey!);
-          DesktopClient.writeAtomic(file, jsonEncode(next));
+          await _writeExtensionState(file, extensionPayload!, protectorKey);
+          // CLI 会把残留的退出标记当成「用户已登出」，换号后必须清掉。
+          if (provider == PlatformKind.codebuddy) await CodeBuddyCli.clearMarkers(file);
         }
       }
 
+      final cliNote = cliStopped ? '；CLI 会话已结束，重新运行 codebuddy 即为该账号' : '';
       if (!restart) {
         return DesktopSwitchResult(
           ok: true,
-          message: '已切换到 $displayName，请手动启动 ${provider.label} 客户端',
+          message: '已切换到 $displayName，请手动启动 ${provider.label} 客户端$cliNote',
         );
       }
       if (executable == null) {
-        return DesktopSwitchResult(ok: true, message: '已切换到 $displayName，未找到主程序，请手动启动客户端');
+        return DesktopSwitchResult(ok: true, message: '已切换到 $displayName，未找到主程序，请手动启动客户端$cliNote');
       }
       onPhase?.call('正在启动 ${provider.label} 客户端…');
       await DesktopClient.launch(executable);
       return DesktopSwitchResult(
         ok: true,
-        message: '已切换到 $displayName，${provider.label} 客户端正在重新启动',
+        message: '已切换到 $displayName，${provider.label} 客户端正在重新启动$cliNote',
       );
     } catch (error) {
       // 已经关掉客户端却写入失败时，把客户端拉起来，避免用户以为程序被弄坏。
@@ -303,6 +359,19 @@ class DesktopSwitchService {
     if (error is FormatException) return '登录态格式异常：${error.message}';
     if (error is FileSystemException) return '文件操作失败：${error.message}';
     return error.toString();
+  }
+
+  /// 用 [payload] 覆盖扩展登录态文件里的账号部分；[key] 为空表示明文（CodeBuddy）。
+  Future<void> _writeExtensionState(
+    String file,
+    Map<String, dynamic> payload,
+    Uint8List? key,
+  ) async {
+    final decoded = jsonDecode(await File(file).readAsString());
+    if (decoded is! Map) throw const FormatException('客户端登录态不是合法 JSON');
+    DesktopClient.backup(file);
+    final next = buildWorkbuddyInfo(decoded.cast<String, dynamic>(), payload, key);
+    DesktopClient.writeAtomic(file, jsonEncode(next));
   }
 
   /// Trae 账号库里的凭据本身就是 `tc` 容器，写回客户端前先解密校验一次。
@@ -385,14 +454,14 @@ class DesktopSwitchService {
   /// WorkBuddy 账号库里是明文 `{account, auth, snapshot}`。
   static Map<String, dynamic> _workbuddyPayload(String credential) {
     final decoded = jsonDecode(credential);
-    if (decoded is! Map) throw const FormatException('WorkBuddy 账号凭据格式异常');
+    if (decoded is! Map) throw const FormatException('账号凭据格式异常');
     final payload = decoded.cast<String, dynamic>();
     if (payload['account'] is! Map || payload['auth'] is! Map) {
-      throw const FormatException('WorkBuddy 账号凭据缺少 account / auth');
+      throw const FormatException('账号凭据缺少 account / auth');
     }
     final token = (payload['auth'] as Map)['accessToken'];
     if (token == null || token.toString().isEmpty) {
-      throw const FormatException('WorkBuddy 账号凭据缺少 accessToken，请重新登录该账号');
+      throw const FormatException('账号凭据缺少 accessToken，请重新登录该账号');
     }
     return payload;
   }
@@ -425,11 +494,12 @@ class DesktopSwitchService {
 
   /// 用目标账号替换现网登录态，保留原文件的其余结构与键顺序。
   ///
+  /// [key] 为空表示目标是明文登录态（CodeBuddy），此时不做信封加密。
   /// 公开给 `tool/` 下的校验脚本与测试复用，客户端写入前不做额外裁剪。
   static Map<String, dynamic> buildWorkbuddyInfo(
     Map<String, dynamic> live,
     Map<String, dynamic> credential,
-    Uint8List key,
+    Uint8List? key,
   ) {
     final account = (credential['account'] as Map).cast<String, dynamic>();
     final auth = (credential['auth'] as Map).cast<String, dynamic>();
@@ -478,7 +548,7 @@ class DesktopSwitchService {
   static Map<String, dynamic> _buildAccount(
     Map<String, dynamic> target,
     Map<String, dynamic> template,
-    Uint8List key,
+    Uint8List? key,
   ) {
     final result = _union(template.isEmpty ? null : template, target)
       ..['uid'] = target['uid']
@@ -489,7 +559,7 @@ class DesktopSwitchService {
   static Map<String, dynamic> _buildSlimAccount(
     Map<String, dynamic> target,
     Map<String, dynamic>? template,
-    Uint8List key,
+    Uint8List? key,
   ) {
     final source = template ?? target;
     final result = <String, dynamic>{};
@@ -510,24 +580,26 @@ class DesktopSwitchService {
   static Map<String, dynamic> _wrapAccount(
     Map<String, dynamic> object,
     Map<String, dynamic> target,
-    Uint8List key,
+    Uint8List? key,
   ) {
     if (object.containsKey('nickname')) {
-      object['nickname'] = WbEnvelope.seal(target['nickname']?.toString() ?? '', key);
+      object['nickname'] = _seal(target['nickname']?.toString() ?? '', key);
     }
     if (object.containsKey('phoneNumber')) {
-      object['phoneNumber'] = WbEnvelope.seal(
-        WbEnvelope.maskPhone(target['phoneNumber']?.toString() ?? ''),
-        key,
-      );
+      final phone = target['phoneNumber']?.toString() ?? '';
+      object['phoneNumber'] = _seal(key == null ? phone : WbEnvelope.maskPhone(phone), key);
     }
     return object;
   }
 
+  /// 封装单个字段：[key] 为空时按明文写入（CodeBuddy），否则走信封加密（WorkBuddy）。
+  static Object _seal(String value, Uint8List? key) =>
+      key == null ? value : WbEnvelope.seal(value, key);
+
   static Map<String, dynamic> _buildAuth(
     Map<String, dynamic> target,
     Map<String, dynamic> template,
-    Uint8List key,
+    Uint8List? key,
   ) {
     final result = _union(template.isEmpty ? null : template, target);
     result['accessToken'] = target['accessToken'];
@@ -540,9 +612,9 @@ class DesktopSwitchService {
     result['lastRefreshTime'] = target['lastRefreshTime'] ??
         template['lastRefreshTime'] ??
         DateTime.now().millisecondsSinceEpoch;
-    result['accessToken'] = WbEnvelope.seal(result['accessToken'].toString(), key);
+    result['accessToken'] = _seal(result['accessToken'].toString(), key);
     if (result['refreshToken'] != null) {
-      result['refreshToken'] = WbEnvelope.seal(result['refreshToken'].toString(), key);
+      result['refreshToken'] = _seal(result['refreshToken'].toString(), key);
     }
     return result;
   }

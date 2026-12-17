@@ -18,6 +18,7 @@ class AccountCard extends StatelessWidget {
     required this.onDelete,
     this.onSwitchDesktop,
     this.desktopActive = false,
+    this.clientProvider,
   });
 
   final Account account;
@@ -33,6 +34,9 @@ class AccountCard extends StatelessWidget {
 
   /// 客户端当前是否登录的就是这个账号。
   final bool desktopActive;
+
+  /// 这张卡片切换的目标客户端；为空时用账号自身所属平台。
+  final PlatformKind? clientProvider;
 
   @override
   Widget build(BuildContext context) {
@@ -212,7 +216,9 @@ class AccountCard extends StatelessWidget {
                             color: desktopActive ? palette.success : palette.textSecondary,
                           ),
                           const SizedBox(width: AppTokens.space2),
-                          Text(desktopActive ? '客户端当前账号' : '切换到客户端'),
+                          Text(desktopActive
+                              ? '客户端当前账号'
+                              : '登录到 ${targetClient.label} 客户端'),
                         ],
                       ),
                     ),
@@ -234,11 +240,14 @@ class AccountCard extends StatelessWidget {
 
     if (!switchable) return card;
     return Tooltip(
-      message: '点击切换到「${account.title}」，会重启 ${account.provider.label} 客户端',
+      message: '点击切换到「${account.title}」，会重启 ${targetClient.label} 客户端',
       waitDuration: const Duration(milliseconds: 600),
       child: card,
     );
   }
+
+  /// 这张卡片切换的目标客户端。
+  PlatformKind get targetClient => clientProvider ?? account.provider;
 
   String _subtitle() {
     final schedule = account.scheduleEnabled ? '定时 ${account.scheduleTime}' : '定时关闭';

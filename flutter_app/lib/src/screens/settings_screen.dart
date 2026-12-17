@@ -70,8 +70,8 @@ class SettingsScreen extends StatelessWidget {
               icon: Icons.file_upload_outlined,
               title: '导出账号（JSON）',
               subtitle: _mobileFileUi
-                  ? 'WorkBuddy / Trae / Qoder 的账号与登录态，明文导出到你选择的位置'
-                  : 'WorkBuddy / Trae / Qoder 的账号与登录态，明文保存，请妥善保管',
+                  ? 'WorkBuddy / CodeBuddy / Trae 的账号与登录态，明文导出到你选择的位置'
+                  : 'WorkBuddy / CodeBuddy / Trae 的账号与登录态，明文保存，请妥善保管',
               trailing: OutlinedButton(
                 onPressed: () => _exportAccounts(context, state),
                 child: const Text('导出'),
@@ -379,11 +379,10 @@ class _DesktopSwitchCard extends StatelessWidget {
             style: TextStyle(color: palette.textSecondary, fontSize: 12, height: 1.5),
           ),
           const SizedBox(height: AppTokens.space4),
-          for (final provider in [
+          for (final provider in const [
             PlatformKind.workbuddy,
+            PlatformKind.codebuddy,
             PlatformKind.trae,
-            if (state.desktopClientSupported(PlatformKind.qoder))
-              PlatformKind.qoder,
           ]) ...[
             _ClientStatusBlock(
               provider: provider,
@@ -394,6 +393,15 @@ class _DesktopSwitchCard extends StatelessWidget {
             ),
             const SizedBox(height: AppTokens.space4),
           ],
+          const SizedBox(height: AppTokens.space2),
+          SettingsNote(
+            icon: Icons.terminal_rounded,
+            text: 'WorkBuddy 与 CodeBuddy 共用同一套账号后端（uid、签到与额度通用），'
+                '账号页两个分组展示的是同一个账号池。切换按客户端分别进行：'
+                '在 WorkBuddy 分组里切只写 WorkBuddy 客户端，在 CodeBuddy 分组里切只写 '
+                'CodeBuddy 客户端与 CLI（后两者共用同一个登录态文件）。'
+                '切到 CodeBuddy 会结束正在运行的 CLI 会话，重新运行 codebuddy 即为新账号。',
+          ),
           const SizedBox(height: AppTokens.space2),
           SettingsNote(
             icon: Icons.monitor_rounded,

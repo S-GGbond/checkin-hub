@@ -6,7 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../models/account.dart';
 import '../models/usage_record.dart';
-import '../services/qoder/qoder_service.dart';
+import '../services/codebuddy/codebuddy_service.dart';
 import '../services/trae/trae_service.dart';
 import '../services/workbuddy/workbuddy_service.dart';
 import '../state/app_state.dart';
@@ -91,7 +91,7 @@ class _UsageScreenState extends State<UsageScreen> {
     final rows = await db.listAccountRows();
     final trae = TraeService(db);
     final workbuddy = WorkBuddyService(db);
-    final qoder = QoderService(db);
+    final codebuddy = CodeBuddyService(db);
     final entries = <UsageEntry>[];
     final errors = <({String account, String message})>[];
     final accounts = <UsageAccountRef>[];
@@ -111,7 +111,7 @@ class _UsageScreenState extends State<UsageScreen> {
         final result = switch (account.provider) {
           PlatformKind.trae => await trae.queryUsage(row, days: days),
           PlatformKind.workbuddy => await workbuddy.queryUsage(row, days: days),
-          PlatformKind.qoder => await qoder.queryUsage(row, days: days),
+          PlatformKind.codebuddy => await codebuddy.queryUsage(row, days: days),
         };
         entries.addAll(result.entries);
         total += result.total;

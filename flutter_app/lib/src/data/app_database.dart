@@ -187,11 +187,16 @@ class AppDatabase {
   // 账号
   // ---------------------------------------------------------------------------
 
-  static const _providerOrder = "CASE provider WHEN 'workbuddy' THEN 0 WHEN 'trae' THEN 1 ELSE 2 END";
+  static const _providerOrder =
+      "CASE provider WHEN 'workbuddy' THEN 0 WHEN 'codebuddy' THEN 1 WHEN 'trae' THEN 2 ELSE 3 END";
+
+  /// 已下线平台（Qoder）的历史账号不再参与读写：模块已删除，
+  /// 留在库里的行会被 `PlatformKind.fromId` 兜底解析成 WorkBuddy，查询层直接排除。
+  static const _supportedProviders = "provider IN ('workbuddy', 'codebuddy', 'trae')";
 
   Future<List<Account>> listAccounts({bool enabledOnly = false}) async {
-    final sql = StringBuffer('SELECT * FROM accounts');
-    if (enabledOnly) sql.write(' WHERE enabled = 1');
+    final sql = StringBuffer('SELECT * FROM accounts WHERE $_supportedProviders');
+    if (enabledOnly) sql.write(' AND enabled = 1');
     sql.write(' ORDER BY $_providerOrder, created_at, id');
     final rows = await _db.rawQuery(sql.toString());
     return rows.map(Account.fromRow).toList();
@@ -199,8 +204,8 @@ class AppDatabase {
 
   /// 返回包含凭据的原始行（供平台服务使用）。
   Future<List<Map<String, Object?>>> listAccountRows({bool enabledOnly = false}) async {
-    final sql = StringBuffer('SELECT * FROM accounts');
-    if (enabledOnly) sql.write(' WHERE enabled = 1');
+    final sql = StringBuffer('SELECT * FROM accounts WHERE $_supportedProviders');
+    if (enabledOnly) sql.write(' AND enabled = 1');
     sql.write(' ORDER BY $_providerOrder, created_at, id');
     return _db.rawQuery(sql.toString());
   }

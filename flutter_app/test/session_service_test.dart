@@ -277,7 +277,6 @@ void main() {
       codebuddyVscdbs: [db],
       cliRoot: '',
       traeRoots: const [],
-      scanQoder: false,
       scanWorkbuddyApp: false,
     );
 
@@ -340,7 +339,6 @@ void main() {
       codebuddyVscdbs: const [],
       cliRoot: cliRoot,
       traeRoots: const [],
-      scanQoder: false,
       scanWorkbuddyApp: false,
     );
 
@@ -397,7 +395,6 @@ void main() {
       codebuddyVscdbs: const [],
       cliRoot: cliRoot,
       traeRoots: const [],
-      scanQoder: false,
       scanWorkbuddyApp: false,
     );
     final session = scan.sessions.single;
@@ -534,7 +531,6 @@ void main() {
       codebuddyVscdbs: const [],
       cliRoot: '/nonexistent',
       traeRoots: const [],
-      scanQoder: false,
       appRoot: root,
     );
     final session = scan.sessions.single;
@@ -560,7 +556,6 @@ void main() {
       codebuddyVscdbs: const [],
       cliRoot: '/nonexistent',
       traeRoots: const [],
-      scanQoder: false,
       appRoot: root,
     );
     expect(rescanned.sessions.single.accountUid, 'uid-b');
@@ -620,7 +615,6 @@ void main() {
       codebuddyVscdbs: const [],
       cliRoot: '',
       traeRoots: [root],
-      scanQoder: false,
       scanWorkbuddyApp: false,
     );
 
@@ -679,7 +673,6 @@ void main() {
       codebuddyVscdbs: const [],
       cliRoot: '',
       traeRoots: [root],
-      scanQoder: false,
       scanWorkbuddyApp: false,
     );
 

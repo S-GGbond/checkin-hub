@@ -143,8 +143,8 @@ class SectionTitle extends StatelessWidget {
 /// 平台图标：账号卡片、分组标题、登录对话框共用。
 IconData providerIcon(PlatformKind provider) => switch (provider) {
       PlatformKind.workbuddy => Icons.rocket_launch_rounded,
+      PlatformKind.codebuddy => Icons.code_rounded,
       PlatformKind.trae => Icons.bolt_rounded,
-      PlatformKind.qoder => Icons.terminal_rounded,
     };
 
 /// 指标小卡。

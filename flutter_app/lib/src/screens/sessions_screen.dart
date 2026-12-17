@@ -300,7 +300,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
             ],
           Text(
             '对话正文来自客户端本地文件；Trae 的正文保存在客户端加密库里，只能显示会话信息与最后一条回复摘要。'
-            'Qoder 会读桌面端 main.sqlite 与 CLI 的 projects/*.jsonl。'
             '转存会写入目标账号的数据目录，建议先退出客户端再操作，重启客户端后生效。',
             style: TextStyle(
               color: palette.textSecondary,
@@ -426,24 +425,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
           subtitle: '状态库里没有记录 UserID',
           provider: PlatformKind.trae,
           sessions: looseTrae,
-        ),
-      );
-    }
-
-    final looseQoder = sessions
-        .where(
-          (session) =>
-              session.provider == PlatformKind.qoder &&
-              session.accountUid.isEmpty,
-        )
-        .toList();
-    if (looseQoder.isNotEmpty) {
-      groups.add(
-        _SessionGroup(
-          title: 'Qoder · 本机会话',
-          subtitle: '桌面端未登录或读不到当前账号',
-          provider: PlatformKind.qoder,
-          sessions: looseQoder,
         ),
       );
     }
@@ -1319,7 +1300,6 @@ class _SummaryBar extends StatelessWidget {
       ?part('CodeBuddy IDE', scan.countOf(SessionSource.workbuddyDesktop)),
       ?part('CLI', scan.countOf(SessionSource.workbuddyCli)),
       ?part('Trae', scan.traeCount),
-      ?part('Qoder', scan.countOf(SessionSource.qoder)),
     ];
     return Wrap(
       spacing: AppTokens.space2,

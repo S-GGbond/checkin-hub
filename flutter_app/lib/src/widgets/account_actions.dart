@@ -66,17 +66,21 @@ class AccountActions {
     showAppSnackBar(context, '已删除 ${account.title}');
   }
 
-  /// 桌面端：把该账号的登录态写回本机客户端，并重启客户端。
+  /// 桌面端：把该账号的登录态写回 [client] 客户端，并重启客户端。
   ///
   /// 点击即执行（不再二次确认）；客户端会被强制退出，写入前自动备份。
   /// 移动端不会走到这里（调用方按平台隐藏入口）。
-  static Future<void> switchDesktop(BuildContext context, Account account) async {
+  static Future<void> switchDesktop(
+    BuildContext context,
+    Account account,
+    PlatformKind client,
+  ) async {
     final state = context.read<AppState>();
-    if (state.isDesktopActive(account)) {
-      showAppSnackBar(context, '${account.provider.label} 客户端当前已是 ${account.title}');
+    if (state.isDesktopActive(account, client)) {
+      showAppSnackBar(context, '${client.label} 客户端当前已是 ${account.title}');
       return;
     }
-    final result = await state.switchDesktopAccount(account.id);
+    final result = await state.switchDesktopAccount(account.id, client: client);
     if (!context.mounted) return;
     showAppSnackBar(context, result.message, error: !result.ok);
   }
@@ -142,13 +146,13 @@ class AccountActions {
               ),
               const SizedBox(height: AppTokens.space2),
               _ProviderTile(
-                provider: PlatformKind.trae,
-                description: 'PKCE 授权，本地回环回调接收授权码',
+                provider: PlatformKind.codebuddy,
+                description: '与 WorkBuddy 共用账号后端，浏览器授权登录',
               ),
               const SizedBox(height: AppTokens.space2),
               _ProviderTile(
-                provider: PlatformKind.qoder,
-                description: '设备码登录，浏览器确认后自动入库',
+                provider: PlatformKind.trae,
+                description: 'PKCE 授权，本地回环回调接收授权码',
               ),
               const SizedBox(height: AppTokens.space2),
             ],
