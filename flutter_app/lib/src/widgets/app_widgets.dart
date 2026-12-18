@@ -145,6 +145,7 @@ IconData providerIcon(PlatformKind provider) => switch (provider) {
       PlatformKind.workbuddy => Icons.rocket_launch_rounded,
       PlatformKind.codebuddy => Icons.code_rounded,
       PlatformKind.trae => Icons.bolt_rounded,
+      PlatformKind.codearts => Icons.architecture_rounded,
     };
 
 /// 指标小卡。

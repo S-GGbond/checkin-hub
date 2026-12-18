@@ -5,7 +5,9 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import '../../models/account.dart';
+import '../codearts/codearts_service.dart';
 import '../trae/trae_crypto.dart';
+import 'codearts_session.dart';
 import 'codebuddy_cli.dart';
 import 'desktop_client.dart';
 import 'wb_envelope.dart';
@@ -32,11 +34,12 @@ class DesktopClientInfo {
   final String? executable;
   final String? activeExternalId;
 
-  /// Trae / CodeBuddy 只需要登录态文件；WorkBuddy 还必须能从主程序取到本机密钥。
+  /// Trae / CodeBuddy / CodeArts 只需要登录态文件；WorkBuddy 还必须能从主程序取到本机密钥。
   bool get canSwitch =>
       authFiles.isNotEmpty &&
       (provider == PlatformKind.trae ||
           provider == PlatformKind.codebuddy ||
+          provider == PlatformKind.codearts ||
           executable != null);
 
   String? get authFile => authFiles.isEmpty ? null : authFiles.first;
@@ -101,6 +104,7 @@ class DesktopSwitchService {
   /// 未登录、未安装或 WorkBuddy 取不到本机密钥时返回 null。
   Future<DesktopAccountDraft?> readCurrentAccount(PlatformKind provider) async {
     if (!supported) return null;
+    if (provider == PlatformKind.codearts) return _readCodeArtsAccount();
     final files = _authFiles(provider);
     if (files.isEmpty) return null;
     try {
@@ -110,6 +114,7 @@ class DesktopSwitchService {
         PlatformKind.trae => _readTraeAccount(decoded),
         PlatformKind.codebuddy => _readCodebuddyAccount(decoded),
         PlatformKind.workbuddy => await _readWorkbuddyAccount(decoded),
+        PlatformKind.codearts => null,
       };
     } catch (_) {
       return null;
@@ -188,7 +193,31 @@ class DesktopSwitchService {
         PlatformKind.trae => DesktopClient.traeAuthFiles(),
         PlatformKind.codebuddy => DesktopClient.codebuddyAuthFiles(),
         PlatformKind.workbuddy => DesktopClient.workbuddyAuthFiles(),
+        PlatformKind.codearts => DesktopClient.codeartsAuthFiles(),
       };
+
+  /// CodeArts Agent 的会话在 `state.vscdb` 里，要先用 safeStorage 解密才能读。
+  Future<DesktopAccountDraft?> _readCodeArtsAccount() async {
+    try {
+      final store = CodeArtsSessionStore.locate();
+      if (store == null) return null;
+      final session = await store.readSession();
+      if (session == null) return null;
+      final account = session['account'];
+      if (account is! Map) return null;
+      final id = account['id']?.toString() ?? '';
+      if (id.isEmpty) return null;
+      return DesktopAccountDraft(
+        provider: PlatformKind.codearts,
+        externalId: id,
+        displayName: account['label']?.toString() ?? id,
+        endpoint: CodeArtsService.defaultEndpoint,
+        credential: jsonEncode(session),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// CodeBuddy 的登录态是明文 JSON（`{account, auth, accounts}`），无需本机密钥。
   static DesktopAccountDraft? _readCodebuddyAccount(Map<dynamic, dynamic> info) {
@@ -222,6 +251,7 @@ class DesktopSwitchService {
   /// 读取客户端当前登录的账号 id；未登录或客户端未安装时返回 null。
   Future<String?> currentExternalId(PlatformKind provider) async {
     if (!supported) return null;
+    if (provider == PlatformKind.codearts) return (await _readCodeArtsAccount())?.externalId;
     try {
       final files = _authFiles(provider);
       if (files.isEmpty) return null;
@@ -254,6 +284,14 @@ class DesktopSwitchService {
   }) async {
     if (!supported) {
       return const DesktopSwitchResult(ok: false, message: '当前平台不支持客户端账号切换');
+    }
+    if (provider == PlatformKind.codearts) {
+      return _switchCodeArts(
+        credential: credential,
+        displayName: displayName,
+        restart: restart,
+        onPhase: onPhase,
+      );
     }
     String? executable;
     var stopped = false;
@@ -344,6 +382,80 @@ class DesktopSwitchService {
       );
     } catch (error) {
       // 已经关掉客户端却写入失败时，把客户端拉起来，避免用户以为程序被弄坏。
+      if (stopped && executable != null) {
+        try {
+          await DesktopClient.launch(executable);
+        } catch (_) {
+          // 忽略：原始错误更重要
+        }
+      }
+      return DesktopSwitchResult(ok: false, message: _message(error));
+    }
+  }
+
+  /// CodeArts Agent 换号：解密会话 → 合并目标账号 → 重新加密写回 `state.vscdb`。
+  ///
+  /// 客户端的 SecretStorage 是整份加密的，没法像 JSON 登录态那样只改几个键，
+  /// 所以要先解出明文、替换账号字段、再按同一套 safeStorage 算法写回。
+  /// 顺序同样是「先退出客户端再写」，否则运行中的客户端会把旧会话写回去。
+  Future<DesktopSwitchResult> _switchCodeArts({
+    required String credential,
+    required String displayName,
+    required bool restart,
+    void Function(String phase)? onPhase,
+  }) async {
+    final decoded = jsonDecode(credential);
+    if (decoded is! Map) return const DesktopSwitchResult(ok: false, message: '账号凭据格式异常');
+    final store = CodeArtsSessionStore.locate();
+    if (store == null) {
+      return const DesktopSwitchResult(
+        ok: false,
+        message: '未检测到 CodeArts Agent 登录态，请先启动客户端并完成一次登录',
+      );
+    }
+
+    final Map<String, dynamic> session;
+    try {
+      final live = await store.readSession() ?? <String, dynamic>{};
+      session = CodeArtsSessionStore.mergeSession(live, decoded.cast<String, dynamic>());
+      // 先试加密一次：取不到钥匙串口令时要在动客户端之前失败。
+      await store.safeStorage.encrypt(jsonEncode(session));
+    } on CodeArtsSessionException catch (error) {
+      return DesktopSwitchResult(ok: false, message: error.message);
+    } on FormatException catch (error) {
+      return DesktopSwitchResult(ok: false, message: error.message);
+    } catch (error) {
+      return DesktopSwitchResult(ok: false, message: _message(error));
+    }
+
+    String? executable;
+    var stopped = false;
+    try {
+      executable = await DesktopClient.executable(PlatformKind.codearts);
+      onPhase?.call('正在关闭 CodeArts Agent 客户端…');
+      final left = await DesktopClient.stop(PlatformKind.codearts);
+      stopped = true;
+      if (left.isNotEmpty) {
+        return DesktopSwitchResult(
+          ok: false,
+          message: 'CodeArts Agent 仍在运行（pid ${left.join('、')}），请手动退出后重试',
+        );
+      }
+
+      onPhase?.call('正在写入登录态…');
+      DesktopClient.backup(store.path);
+      await store.writeSession(session);
+
+      if (!restart) {
+        return DesktopSwitchResult(ok: true, message: '已切换到 $displayName，请手动启动 CodeArts Agent');
+      }
+      if (executable == null) {
+        return DesktopSwitchResult(ok: true, message: '已切换到 $displayName，未找到主程序，请手动启动客户端');
+      }
+      onPhase?.call('正在启动 CodeArts Agent…');
+      await DesktopClient.launch(executable);
+      return DesktopSwitchResult(ok: true, message: '已切换到 $displayName，CodeArts Agent 正在重新启动');
+    } catch (error) {
       if (stopped && executable != null) {
         try {
           await DesktopClient.launch(executable);

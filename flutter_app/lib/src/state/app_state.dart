@@ -41,6 +41,7 @@ class AppState extends ChangeNotifier {
     PlatformKind.workbuddy,
     PlatformKind.codebuddy,
     PlatformKind.trae,
+    PlatformKind.codearts,
   ];
 
   DesktopClientInfo? desktopClient(PlatformKind provider) => desktopClients[provider];
@@ -49,7 +50,8 @@ class AppState extends ChangeNotifier {
   String? desktopActiveId(PlatformKind provider) => desktopClients[provider]?.activeExternalId;
 
   /// 该平台的客户端登录态在当前系统上是否可探测/切换。
-  bool desktopClientSupported(PlatformKind provider) => desktopSwitchSupported;
+  bool desktopClientSupported(PlatformKind provider) =>
+      desktopSwitchSupported && _desktopProviders.contains(provider);
 
   /// 该平台是否支持把账号写回本机客户端。
   bool canSwitchClient(PlatformKind provider) =>
@@ -573,6 +575,8 @@ class AppState extends ChangeNotifier {
         await runner.workbuddy.startLogin(label: label, onUpdate: _onLoginUpdate),
       PlatformKind.codebuddy =>
         await runner.codebuddy.startLogin(label: label, onUpdate: _onLoginUpdate),
+      PlatformKind.codearts =>
+        await runner.codearts.startLogin(label: label, onUpdate: _onLoginUpdate),
     };
     activeLogins.add(session);
     notifyListeners();

@@ -46,6 +46,7 @@ class AppPalette {
     required this.traeColor,
     required this.workbuddyColor,
     required this.codebuddyColor,
+    required this.codeartsColor,
   });
 
   final Color background;
@@ -62,12 +63,14 @@ class AppPalette {
   final Color traeColor;
   final Color workbuddyColor;
   final Color codebuddyColor;
+  final Color codeartsColor;
 
   /// 平台主色：卡片标签、分组圆点、用量图例共用。
   Color colorOf(PlatformKind provider) => switch (provider) {
         PlatformKind.workbuddy => workbuddyColor,
         PlatformKind.codebuddy => codebuddyColor,
         PlatformKind.trae => traeColor,
+        PlatformKind.codearts => codeartsColor,
       };
 
   LinearGradient get accentGradient => LinearGradient(
@@ -91,6 +94,7 @@ class AppPalette {
     traeColor: Color(0xFF7C6CFF),
     workbuddyColor: Color(0xFF2FA8FF),
     codebuddyColor: Color(0xFF4FD1A5),
+    codeartsColor: Color(0xFFFF6B6B),
   );
 
   static const light = AppPalette(
@@ -108,6 +112,7 @@ class AppPalette {
     traeColor: Color(0xFF5B4BE0),
     workbuddyColor: Color(0xFF1F86D6),
     codebuddyColor: Color(0xFF11996B),
+    codeartsColor: Color(0xFFC63A3A),
   );
 }
 

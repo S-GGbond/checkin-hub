@@ -19,7 +19,8 @@ import '../widgets/responsive.dart';
 enum _AccountGroup {
   workbuddy('WorkBuddy', PlatformKind.workbuddy),
   codebuddy('CodeBuddy', PlatformKind.codebuddy),
-  trae('Trae', PlatformKind.trae);
+  trae('Trae', PlatformKind.trae),
+  codearts('CodeArts', PlatformKind.codearts);
 
   const _AccountGroup(this.label, this.client);
 
@@ -71,7 +72,7 @@ class AccountsScreen extends StatelessWidget {
           EmptyState(
             icon: Icons.folder_open_outlined,
             title: '还没有托管账号',
-            message: '通过官方授权添加 WorkBuddy 或 Trae 账号。',
+            message: '通过官方授权添加 WorkBuddy、Trae 或 CodeArts 账号。',
             action: FilledButton.icon(
               onPressed: () => AccountActions.showAddAccountSheet(context),
               icon: const Icon(Icons.add_rounded, size: 18),

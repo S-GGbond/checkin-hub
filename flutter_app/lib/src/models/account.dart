@@ -5,7 +5,8 @@ import 'dart:convert';
 enum PlatformKind {
   workbuddy('workbuddy', 'WorkBuddy'),
   codebuddy('codebuddy', 'CodeBuddy'),
-  trae('trae', 'Trae');
+  trae('trae', 'Trae'),
+  codearts('codearts', 'CodeArts');
 
   const PlatformKind(this.id, this.label);
 
@@ -131,6 +132,7 @@ class Account {
       case PlatformKind.codebuddy:
         return status['today_checked_in'] == true || locallyClaimed;
       case PlatformKind.trae:
+      case PlatformKind.codearts:
         return status['checked_in'] == true || locallyClaimed;
     }
   }

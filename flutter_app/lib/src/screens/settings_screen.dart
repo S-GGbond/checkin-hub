@@ -383,6 +383,7 @@ class _DesktopSwitchCard extends StatelessWidget {
             PlatformKind.workbuddy,
             PlatformKind.codebuddy,
             PlatformKind.trae,
+            PlatformKind.codearts,
           ]) ...[
             _ClientStatusBlock(
               provider: provider,
@@ -407,6 +408,14 @@ class _DesktopSwitchCard extends StatelessWidget {
             icon: Icons.monitor_rounded,
             text: '切换入口只在 Windows / Linux / macOS 显示；手机端无法控制桌面客户端，因此不提供。'
                 '每次写入前会先完全退出客户端并保留一份登录态备份。',
+          ),
+          const SizedBox(height: AppTokens.space2),
+          SettingsNote(
+            icon: Icons.vpn_key_rounded,
+            text: 'CodeArts Agent 的登录态存在 state.vscdb 的 SecretStorage 里，由客户端用系统'
+                '钥匙串加密：Linux 需要 gnome-keyring / KWallet（没装 secret-tool 时直接读 libsecret），'
+                'Windows 走 DPAPI，macOS 用「CodeArts Agent Safe Storage」条目。'
+                '解不开钥匙串时换号会直接报错，不会写坏客户端的登录态。',
           ),
         ],
       ),

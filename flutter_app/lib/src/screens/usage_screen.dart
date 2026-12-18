@@ -100,6 +100,8 @@ class _UsageScreenState extends State<UsageScreen> {
     Future<void> loadOne(Map<String, Object?> row) async {
       final account = Account.fromRow(row);
       if (!account.enabled) return;
+      // CodeArts 暂不提供用量明细（只有签到活动），不参与用量统计。
+      if (account.provider == PlatformKind.codearts) return;
       accounts.add(
         UsageAccountRef(
           id: account.id,
@@ -112,6 +114,7 @@ class _UsageScreenState extends State<UsageScreen> {
           PlatformKind.trae => await trae.queryUsage(row, days: days),
           PlatformKind.workbuddy => await workbuddy.queryUsage(row, days: days),
           PlatformKind.codebuddy => await codebuddy.queryUsage(row, days: days),
+          PlatformKind.codearts => throw UnsupportedError('CodeArts 不提供用量明细'),
         };
         entries.addAll(result.entries);
         total += result.total;

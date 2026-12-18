@@ -155,6 +155,11 @@ class AccountActions {
                 description: 'PKCE 授权，本地回环回调接收授权码',
               ),
               const SizedBox(height: AppTokens.space2),
+              _ProviderTile(
+                provider: PlatformKind.codearts,
+                description: '华为云授权（PKCE + DPoP），本地回环回调接收授权码',
+              ),
+              const SizedBox(height: AppTokens.space2),
             ],
           ),
         ),

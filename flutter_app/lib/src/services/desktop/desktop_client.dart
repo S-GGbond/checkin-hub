@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import '../../models/account.dart';
 import '../../util/app_paths.dart';
+import 'codearts_session.dart';
 
 /// 桌面客户端（Trae CN / WorkBuddy）的定位、进程与文件写入。
 ///
@@ -56,6 +57,12 @@ class DesktopClient {
   static List<String> codebuddyAuthFiles() =>
       _extensionAuthFiles('Tencent-Cloud.coding-copilot.info');
 
+  /// CodeArts Agent（VS Code fork）的登录态：SecretStorage 存在
+  /// `User/globalStorage/state.vscdb` 的 `ItemTable` 里，值是 safeStorage 密文。
+  static List<String> codeartsAuthFiles() => CodeArtsSessionStore.candidatePaths()
+      .where((file) => File(file).existsSync())
+      .toList();
+
   static List<String> _extensionAuthFiles(String name) {
     final rel = 'CodeBuddyExtension/Data/Public/auth/$name';
     final files = <String>[];
@@ -88,6 +95,7 @@ class DesktopClient {
           PlatformKind.trae => await _findTrae(),
           PlatformKind.codebuddy => await _findCodebuddy(),
           PlatformKind.workbuddy => await _findWorkbuddy(),
+          PlatformKind.codearts => await _findCodearts(),
         } ??
         await _runningExecutable(provider);
     _executableCache[provider] = found;
@@ -104,6 +112,7 @@ class DesktopClient {
         PlatformKind.trae => 'Trae*',
         PlatformKind.codebuddy => 'CodeBuddy*',
         PlatformKind.workbuddy => 'WorkBuddy',
+        PlatformKind.codearts => 'CodeArts*',
       };
       final script = "\$p = Get-Process -ErrorAction SilentlyContinue | "
           "Where-Object { \$_.ProcessName -like '$name' } | Select-Object -First 1; "
@@ -226,6 +235,33 @@ class DesktopClient {
             : null);
   }
 
+  /// CodeArts Agent（华为云码道）。Linux 上的可执行文件名是 `codearts-agent`。
+  static Future<String?> _findCodearts() async {
+    final candidates = <String>[];
+    if (Platform.isWindows) {
+      for (final exe in ['CodeArts Agent.exe', 'codearts-agent.exe']) {
+        candidates.add(p.join(_localAppData, 'Programs', 'CodeArts Agent', exe));
+        candidates.add(p.join(Platform.environment['PROGRAMFILES'] ?? '', 'CodeArts Agent', exe));
+        candidates.add(p.join(Platform.environment['PROGRAMFILES(X86)'] ?? '', 'CodeArts Agent', exe));
+      }
+    } else if (Platform.isMacOS) {
+      for (final name in ['CodeArts Agent', 'codearts-agent']) {
+        candidates.add('/Applications/$name.app/Contents/MacOS/$name');
+        candidates.add(p.join(_home, 'Applications', '$name.app', 'Contents', 'MacOS', name));
+      }
+      candidates.add('/Applications/CodeArts Agent.app/Contents/MacOS/Electron');
+    } else {
+      candidates.addAll([
+        '/usr/share/codearts-agent/codearts-agent',
+        '/opt/codearts-agent/codearts-agent',
+        '/usr/lib/codearts-agent/codearts-agent',
+        '/usr/local/codearts-agent/codearts-agent',
+        p.join(_home, '.local', 'share', 'codearts-agent', 'codearts-agent'),
+      ]);
+    }
+    return _firstFile(candidates) ?? await _which(['codearts-agent']);
+  }
+
   static String? _firstFile(List<String> candidates) {
     for (final candidate in candidates) {
       if (candidate.isEmpty) continue;
@@ -296,6 +332,7 @@ class DesktopClient {
         PlatformKind.trae => ['Trae CN.exe', 'Trae.exe'],
         PlatformKind.codebuddy => ['CodeBuddy CN.exe', 'CodeBuddy.exe'],
         PlatformKind.workbuddy => ['WorkBuddy.exe'],
+        PlatformKind.codearts => ['CodeArts Agent.exe', 'codearts-agent.exe'],
       };
     }
     if (Platform.isMacOS) {
@@ -303,6 +340,7 @@ class DesktopClient {
         PlatformKind.trae => ['Trae CN.app/Contents/MacOS', 'Trae.app/Contents/MacOS'],
         PlatformKind.codebuddy => ['CodeBuddy CN.app/Contents/MacOS', 'CodeBuddy.app/Contents/MacOS'],
         PlatformKind.workbuddy => ['WorkBuddy.app/Contents/MacOS'],
+        PlatformKind.codearts => ['CodeArts Agent.app/Contents/MacOS'],
       };
     }
     // Linux 上 CodeBuddy 的主程序是 `/usr/share/buddycn/buddycn`。
@@ -310,6 +348,7 @@ class DesktopClient {
       PlatformKind.trae => ['/trae-cn', 'trae-cn/trae-cn', '/opt/trae/trae'],
       PlatformKind.codebuddy => ['/buddycn', 'buddycn/buddycn'],
       PlatformKind.workbuddy => ['/workbuddy', 'workbuddy/workbuddy'],
+      PlatformKind.codearts => ['/codearts-agent', 'codearts-agent/codearts-agent'],
     };
   }
 
@@ -318,6 +357,7 @@ class DesktopClient {
         PlatformKind.trae => ['Trae CN.exe', 'Trae.exe'],
         PlatformKind.codebuddy => ['CodeBuddy CN.exe', 'CodeBuddy.exe'],
         PlatformKind.workbuddy => ['WorkBuddy.exe'],
+        PlatformKind.codearts => ['CodeArts Agent.exe', 'codearts-agent.exe'],
       };
 
   /// Electron 的 renderer / gpu / utility / crashpad 都是同一个 exe，

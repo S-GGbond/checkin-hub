@@ -1,6 +1,6 @@
 # 签到中枢 · Flutter 跨端客户端
 
-WorkBuddy / CodeBuddy / Trae 多账号签到与额度查询的独立 Flutter 应用。界面与交互完全按 Flutter 重做，
+WorkBuddy / CodeBuddy / Trae / CodeArts 多账号签到与额度查询的独立 Flutter 应用。界面与交互完全按 Flutter 重做，
 不复用 Web 端的页面结构与样式；平台线协议与 Python 版 `web_checkin/` 保持一致，可读写同一份
 `checkin-hub.sqlite3`。
 
@@ -172,6 +172,29 @@ access_token 调 workbuddy.cn 的 `/v2/plugin/accounts`、`checkin-activity-stat
   只写 CodeBuddy 客户端（桌面端与 CLI 共用同一份登录态文件，所以 CLI 一起生效）；
   账号页保留两个分组，但展示的是同一个账号池，同一个 uid 只保留一条记录
 
+## CodeArts（华为云码道）
+
+CodeArts Agent 的签到走华为云账号体系，与其它三个平台完全不同：没有插件令牌，接口用
+**AK/SK V1 签名（SDK-HMAC-SHA256）**，换 token 走 **OAuth 授权码 + PKCE + DPoP**。
+
+- 登录：`{portal}/authorize?client_id=codearts-agent&code_challenge=…&port=…`，本地回环
+  `http://127.0.0.1:<port>/oauth/callback?code=` 接收授权码
+- 换 token：`POST https://sts.cn-north-4.myhuaweicloud.com/v1/oauth2/tokens`
+  （表单 `grant_type=authorization_code`），`DPoP` 头是 ES256 JWT，公钥写在 JWT 头里；
+  响应给出临时 `access_key_id` / `secret_access_key` / `security_token` 与 `refresh_token`
+- 续期：同一端点 `grant_type=refresh_token`，必须复用登录时的 PKCE `code_verifier` 与
+  DPoP 私钥，所以两者都随登录态一起保存在账号库里
+- 状态：`GET /v1/ops/delivery?channel=IDE`（`snap-access.cn-north-4.myhuaweicloud.com`），
+  取 `type=USER_LOGIN` 的「每日签到领50积分」活动，`status=CLAIMED` 即今日已签到
+- 签到：`POST /v1/ops/claim`，body `{campaignId, idempotentKey, channel: "IDE"}`
+- 账号信息：`GET /snap-manager/v1/current/user`（`user_id` 作为账号 id，`user_name` 作为展示名）
+- 积分额度：`GET /snap-manager/v1/statistics/plugin`（同样 AK/SK 签名），取
+  `metrics` 里 `name=usageTotalPackageCredit` 的 `package_credit_amount`（总量）、
+  `package_credit_used`（已用）与 `package_credit_available`（剩余）；账号卡片显示
+  「剩余 / 总量」与环形进度，额度接口失败只降级为不显示额度，不影响签到
+- 支持客户端换号：登录态存在客户端 `state.vscdb` 的 SecretStorage 里，换号即整份会话替换（见下文）
+- 不支持逐笔用量：CodeArts 分组只出现在账号页，卡片上是签到状态、积分额度与操作
+
 ## 进入界面时的刷新
 
 - 账号状态刷新有 10 分钟节流（时间戳存在 settings 表），启动时直接用库里的值，
@@ -200,6 +223,8 @@ access_token 调 workbuddy.cn 的 `/v2/plugin/accounts`、`checkin-activity-stat
   用登录态里的 Cloud-IDE-JWT 调用，临期自动续期
 - **CodeBuddy**：`POST /billing/meter/get-user-request-usage`（逐笔：模型、积分、客户端、
   输入摘要），与 WorkBuddy 同一套线协议，只是域名换成 `www.codebuddy.cn`
+- **CodeArts**：只有积分套餐额度（总额 / 已用 / 剩余），没有逐笔用量明细，因此不进本页，
+  额度显示在账号卡片上
 
 页面内容：总消耗 / 记录数 / 日均、每日消耗折线图（7/30/90 天）、平台占比条、
 模型消耗 Top 5、按天分组的会话明细（标题、模型、客户端、积分、时间）。数据实时拉取，
@@ -207,7 +232,8 @@ access_token 调 workbuddy.cn 的 `/v2/plugin/accounts`、`checkin-activity-stat
 
 ## 客户端账号切换（仅桌面端）
 
-托管账号的登录态可以直接写回本机 Trae CN / WorkBuddy / CodeBuddy 客户端，省掉重新扫码：
+托管账号的登录态可以直接写回本机 Trae CN / WorkBuddy / CodeBuddy / CodeArts Agent 客户端，
+省掉重新扫码：
 
 - **账号页每个平台分组里直接切换**：分组标题显示「客户端当前：xxx」，客户端当前登录的那张卡片
   带绿色边框；**点击同组的其他账号卡片**即切换并重启客户端。账号卡片「⋯ → 切换到客户端」
@@ -215,7 +241,8 @@ access_token 调 workbuddy.cn 的 `/v2/plugin/accounts`、`checkin-activity-stat
 - 「设置 → 客户端探测」显示登录态路径、主程序与客户端当前账号，可手动重新探测
 - **自动检测本地账号**：客户端当前登录的账号如果还不在账号库里，启动应用或点
   「重新探测」时会自动导入（Trae 读 `storage.json`，WorkBuddy 读 `workbuddy-desktop.info`
-  并用客户端密钥解密令牌，CodeBuddy 直接读明文的 `Tencent-Cloud.coding-copilot.info`），
+  并用客户端密钥解密令牌，CodeBuddy 直接读明文的 `Tencent-Cloud.coding-copilot.info`，
+  CodeArts 解密 `state.vscdb` 里的 SecretStorage 会话），
   不需要手动添加；客户端只保存「当前登录」的那一个账号，
   所以换号后重启应用即可再次自动收进来
 
@@ -227,6 +254,14 @@ access_token 调 workbuddy.cn 的 `/v2/plugin/accounts`、`checkin-activity-stat
   密钥由客户端自身的 `electron_browser_workbuddy_storage` 绑定在运行时提供
 - CodeBuddy 重写 `Tencent-Cloud.coding-copilot.info`（明文，直接替换主字段并同步账号列表）；
   它和 WorkBuddy 是两个独立的登录态文件，在哪个分组里点切换就只动那一个客户端
+- CodeArts Agent 的登录态存在 `User/globalStorage/state.vscdb` 的 `ItemTable`
+  （键 `secret://{"extensionId":"huaweicloud.authentication","key":"HuaweiCloudSession"}`），
+  值是 Electron `safeStorage` 密文：先解密 → 替换 `account` / `accessKey` / `secretKey` /
+  `securitytoken` / `expires_at` / `domainId` / `loginContext` / `refresh_token`（保留客户端自己的
+  `safelyRenewTokenInterval`）→ 用同一套算法加密写回。密文算法按平台复现：
+  Linux `v11` + PBKDF2-SHA1(1 次)，各平台口令都从系统钥匙串取
+  （Linux 读 libsecret，没装 `secret-tool` 时直接 FFI 调 libsecret；macOS 读
+  「CodeArts Agent Safe Storage」；Windows 走 DPAPI），取不到口令会直接报错、不写坏登录态
 - 切换结果会记入 `checkin_logs`（`action = switch`）
 
 同类能力也提供了命令行版本，便于在没有图形界面或客户端异常时排查：

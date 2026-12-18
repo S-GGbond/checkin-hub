@@ -1,5 +1,6 @@
 import '../data/app_database.dart';
 import '../models/account.dart';
+import 'codearts/codearts_service.dart';
 import 'codebuddy/codebuddy_service.dart';
 import 'http_json.dart';
 import 'scheduler.dart';
@@ -12,12 +13,14 @@ class CheckinRunner {
   CheckinRunner(this.db)
       : trae = TraeService(db),
         workbuddy = WorkBuddyService(db),
-        codebuddy = CodeBuddyService(db);
+        codebuddy = CodeBuddyService(db),
+        codearts = CodeArtsService(db);
 
   final AppDatabase db;
   final TraeService trae;
   final WorkBuddyService workbuddy;
   final CodeBuddyService codebuddy;
+  final CodeArtsService codearts;
 
   static String todayKey(DateTime now) =>
       '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
@@ -31,6 +34,7 @@ class CheckinRunner {
         PlatformKind.trae => await trae.status(row),
         PlatformKind.workbuddy => await workbuddy.status(row),
         PlatformKind.codebuddy => await codebuddy.status(row),
+        PlatformKind.codearts => await codearts.status(row),
       };
       await db.updateStatus(id, result);
       await db.addLog(id, provider, action: 'status', ok: true, message: '状态刷新成功', payload: result);
@@ -52,6 +56,7 @@ class CheckinRunner {
       PlatformKind.trae => await trae.checkin(row),
       PlatformKind.workbuddy => await workbuddy.checkin(row),
       PlatformKind.codebuddy => await codebuddy.checkin(row),
+      PlatformKind.codearts => await codearts.checkin(row),
     };
     return {'account_id': id, 'provider': provider.id, 'display_name': row['display_name'], ...result};
   }

@@ -188,17 +188,33 @@ class AppDatabase {
   // ---------------------------------------------------------------------------
 
   static const _providerOrder =
-      "CASE provider WHEN 'workbuddy' THEN 0 WHEN 'codebuddy' THEN 1 WHEN 'trae' THEN 2 ELSE 3 END";
+      "CASE provider WHEN 'workbuddy' THEN 0 WHEN 'codebuddy' THEN 1 WHEN 'trae' THEN 2 WHEN 'codearts' THEN 3 ELSE 4 END";
 
   /// 已下线平台（Qoder）的历史账号不再参与读写：模块已删除，
   /// 留在库里的行会被 `PlatformKind.fromId` 兜底解析成 WorkBuddy，查询层直接排除。
-  static const _supportedProviders = "provider IN ('workbuddy', 'codebuddy', 'trae')";
+  static const _supportedProviders =
+      "provider IN ('workbuddy', 'codebuddy', 'trae', 'codearts')";
+
+  /// WorkBuddy 与 CodeBuddy 共用一个账号后端：历史数据里同一个 uid 可能两个品牌
+  /// 各存一行，读取时只保留最近更新的那条登录态，避免同一账号出现两遍。
+  static Map<String, Map<String, Object?>> _latestLoginStates(List<Map<String, Object?>> rows) {
+    final latest = <String, Map<String, Object?>>{};
+    for (final row in rows) {
+      final provider = PlatformKind.fromId(row['provider'] as String);
+      if (!provider.familyAccount) continue;
+      final uid = row['external_id'] as String;
+      final previous = latest[uid];
+      if (previous == null || _updatedAt(row) >= _updatedAt(previous)) {
+        latest[uid] = row;
+      }
+    }
+    return latest;
+  }
+
+  static int _updatedAt(Map<String, Object?> row) => (row['updated_at'] as int?) ?? 0;
 
   Future<List<Account>> listAccounts({bool enabledOnly = false}) async {
-    final sql = StringBuffer('SELECT * FROM accounts WHERE $_supportedProviders');
-    if (enabledOnly) sql.write(' AND enabled = 1');
-    sql.write(' ORDER BY $_providerOrder, created_at, id');
-    final rows = await _db.rawQuery(sql.toString());
+    final rows = await listAccountRows(enabledOnly: enabledOnly);
     return rows.map(Account.fromRow).toList();
   }
 
@@ -207,7 +223,14 @@ class AppDatabase {
     final sql = StringBuffer('SELECT * FROM accounts WHERE $_supportedProviders');
     if (enabledOnly) sql.write(' AND enabled = 1');
     sql.write(' ORDER BY $_providerOrder, created_at, id');
-    return _db.rawQuery(sql.toString());
+    final rows = await _db.rawQuery(sql.toString());
+    final latest = _latestLoginStates(rows);
+    if (latest.isEmpty) return rows;
+    return rows.where((row) {
+      final provider = PlatformKind.fromId(row['provider'] as String);
+      if (!provider.familyAccount) return true;
+      return latest[row['external_id'] as String]?['id'] == row['id'];
+    }).toList();
   }
 
   Future<Map<String, Object?>?> getAccountRow(int id) async {
@@ -229,6 +252,35 @@ class AppDatabase {
     String label = '',
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (provider.familyAccount) {
+      // 两个品牌共用 uid：已经以另一品牌登录过的账号直接更新那一行，
+      // 而不是再插入一条「同一个账号」。
+      final existing = await _db.query(
+        'accounts',
+        columns: ['id'],
+        where: 'external_id = ? AND provider IN (?, ?)',
+        whereArgs: [externalId, PlatformKind.workbuddy.id, PlatformKind.codebuddy.id],
+        orderBy: 'updated_at DESC, id DESC',
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        final id = existing.first['id'] as int;
+        await _db.rawUpdate(
+          '''
+          UPDATE accounts SET
+            display_name = CASE WHEN ? = '' THEN display_name ELSE ? END,
+            label = CASE WHEN ? = '' THEN label ELSE ? END,
+            endpoint = ?,
+            credential = ?,
+            enabled = 1,
+            updated_at = ?
+          WHERE id = ?
+          ''',
+          [displayName, displayName, label, label, endpoint, credential, now, id],
+        );
+        return id;
+      }
+    }
     await _db.rawInsert(
       '''
       INSERT INTO accounts (

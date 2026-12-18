@@ -59,6 +59,31 @@ void main() {
       expect(accounts.single.displayName, '新名字');
     });
 
+    test('同一个 uid 在 WorkBuddy / CodeBuddy 只保留一条最新登录态', () async {
+      final first = await db.upsertAccount(
+        provider: PlatformKind.workbuddy,
+        externalId: 'uid-1',
+        displayName: '同一账号',
+        endpoint: 'https://www.workbuddy.cn',
+        credential: 'old',
+      );
+      final second = await db.upsertAccount(
+        provider: PlatformKind.codebuddy,
+        externalId: 'uid-1',
+        displayName: '同一账号',
+        endpoint: 'https://www.codebuddy.cn',
+        credential: 'new',
+      );
+
+      // 共用账号池：换客户端登录只是更新同一行的登录态。
+      expect(second, first);
+      final accounts = await db.listAccounts();
+      expect(accounts, hasLength(1));
+      final rows = await db.listAccountRows();
+      expect(rows.single['credential'], 'new');
+      expect(rows.single['endpoint'], 'https://www.codebuddy.cn');
+    });
+
     test('状态与签到结果可回写', () async {
       final id = await db.upsertAccount(
         provider: PlatformKind.workbuddy,
