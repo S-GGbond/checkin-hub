@@ -223,43 +223,106 @@ class QoderTool:
         return [item for item in campaigns if isinstance(item, dict)], auth
 
     @staticmethod
-    def _activity_status(campaigns: list[dict[str, Any]]) -> dict[str, Any]:
-        # Qoder 没有 WorkBuddy / Trae 那种明确的“今日已签”字段。
-        # 缺少 CLAIMABLE 只能说明当前不可领取，不能倒推出“今日已签到”。
+    def _is_credit_campaign(campaign: dict[str, Any]) -> bool:
+        """只有 CLAIM_BENEFIT（benefit.kind == CREDITS）的活动才发 Credits。
+
+        如 act-20261013-489「每天领 100 Credits」；VIEW_DETAILS 类（如 act-20260901-922 订阅促销）
+        claim 掉也不发 Credits，属于「显示成功但实际没到账」的来源。
+        """
+        benefit = campaign.get("benefit") or {}
+        action = str(campaign.get("actionType", "")).upper().replace("_", "")
+        return action == "CLAIMBENEFIT" or benefit.get("kind") == "CREDITS"
+
+    @staticmethod
+    def _parse_claim_body(text: str) -> dict[str, Any] | None:
+        """claim 成败看响应体 status；HTTP 200 可能只是幂等重放（replayed=true 不新增发放）"""
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        inner = payload.get("data")
+        if isinstance(inner, dict) and "status" in inner:
+            return inner
+        return payload if "status" in payload else None
+
+    def _claimed_today(self, auth: dict[str, Any], campaign: dict[str, Any]) -> bool:
+        """GET .../{campaignId}/reward，看权威发放记录 claimedAt 是否落在今天"""
+        campaign_id = campaign.get("campaignId")
+        headers = self._login.build_headers(auth["token"])
+        status, text = self._login.http(
+            "GET", f"{OPENAPI_BASE}/sash/api/v1/me/campaigns/{campaign_id}/reward", headers
+        )
+        if status != 200:
+            return False
+        try:
+            record = json.loads(text)
+        except json.JSONDecodeError:
+            return False
+        claimed_at = record.get("claimedAt") if isinstance(record, dict) else None
+        if not isinstance(claimed_at, str):
+            return False
+        from datetime import datetime
+
+        try:
+            moment = datetime.fromisoformat(claimed_at.replace("Z", "+00:00")).astimezone()
+        except ValueError:
+            return False
+        return moment.strftime("%Y-%m-%d") == time.strftime("%Y-%m-%d")
+
+    def _activity_status(self, campaigns: list[dict[str, Any]], auth: dict[str, Any]) -> dict[str, Any]:
+        # Qoder 没有「今日已签」字段：只有 Credits 活动（CLAIM_BENEFIT）的发放记录 claimedAt
+        # 落在今天，才算今天真的签到；活动列表里的 CLAIMED 是长期状态，不能当签到依据。
+        credits = [item for item in campaigns if self._is_credit_campaign(item)]
         claimable = [item for item in campaigns if item.get("claimStatus") == "CLAIMABLE"]
-        claimed = [item for item in campaigns if item.get("claimStatus") == "CLAIMED"]
+        checked = any(
+            self._claimed_today(auth, item)
+            for item in credits
+            if item.get("claimStatus") == "CLAIMED"
+        )
         return {
             "campaignCount": len(campaigns),
             "claimableCount": len(claimable),
-            "claimedCount": len(claimed),
-            "checked": bool(claimed),
+            "claimedCount": len([item for item in campaigns if item.get("claimStatus") == "CLAIMED"]),
+            "creditCampaignCount": len(credits),
+            "creditClaimableCount": len([item for item in claimable if self._is_credit_campaign(item)]),
+            "checked": checked,
         }
 
     def status(self, row: Any) -> dict[str, Any]:
         auth = self._load_auth(row)
         campaigns, auth = self._campaigns(row, auth)
         self.store.update_account(int(row["id"]), credential=json.dumps(auth, ensure_ascii=False, sort_keys=True))
-        return self._activity_status(campaigns)
+        return self._activity_status(campaigns, auth)
 
     def checkin(self, row: Any) -> dict[str, Any]:
         auth = self._load_auth(row)
         campaigns, auth = self._campaigns(row, auth)
-        claimable = [item for item in campaigns if item.get("claimStatus") == "CLAIMABLE"]
+        claimable = [
+            item for item in campaigns
+            if item.get("claimStatus") == "CLAIMABLE" and self._is_credit_campaign(item)
+        ]
         if not claimable:
             self.store.update_account(int(row["id"]), credential=json.dumps(auth, ensure_ascii=False, sort_keys=True))
             return {
                 "action": "skip",
                 "ok": True,
-                "message": "没有可领取活动（可能未开始或已结束）",
-                "status": self._activity_status(campaigns),
+                "message": "没有可领取的 Credits 活动（活动 CLAIMED 只是长期状态，不代表今日已签到）",
+                "status": self._activity_status(campaigns, auth),
             }
         succeeded = 0
+        replays = 0
         for campaign in claimable:
             campaign_id = campaign.get("campaignId")
             headers = self._login.build_headers(auth["token"])
             status, text = self._login.http("POST", f"{OPENAPI_BASE}/sash/api/v1/me/campaigns/{campaign_id}/claim", headers)
-            if status == 200:
-                succeeded += 1
+            body = self._parse_claim_body(text)
+            if status == 200 and body and body.get("status") == "CLAIMED":
+                if body.get("replayed"):
+                    replays += 1
+                else:
+                    succeeded += 1
             else:
                 message = text[:180]
                 raise RuntimeError(f"领取 {campaign.get('campaignKey', campaign_id)} 失败: HTTP {status}: {message}")
@@ -267,7 +330,7 @@ class QoderTool:
         self.store.update_account(int(row["id"]), credential=json.dumps(auth, ensure_ascii=False, sort_keys=True))
         return {
             "action": "claimed",
-            "ok": succeeded == len(claimable),
-            "message": f"成功领取 {succeeded}/{len(claimable)} 个活动",
-            "status": self._activity_status(campaigns),
+            "ok": True,
+            "message": f"新发放 {succeeded} 个，重复领取 {replays} 个 Credits 活动（共 {len(claimable)} 个）",
+            "status": self._activity_status(campaigns, auth),
         }
